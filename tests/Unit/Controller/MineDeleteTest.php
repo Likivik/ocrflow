@@ -7,6 +7,8 @@ declare(strict_types=1);
 
 namespace OCA\OcrFlow\Tests\Unit\Controller;
 
+require_once __DIR__ . '/../BackgroundJob/oc_hooks_emitter.php';
+
 use OCA\OcrFlow\Controller\MineController;
 use OCA\OcrFlow\Storage\EnqueueService;
 use OCA\OcrFlow\Storage\JobStore;
@@ -60,6 +62,7 @@ class MineDeleteTest extends TestCase
 		bool $csrfOk = true,
 		?string $uid = 'alice',
 		array $heldBy = [],
+		?JobStore $rows = null,
 	): MineController {
 		$session = $this->createMock(IUserSession::class);
 		if ($uid === null) {
@@ -93,7 +96,7 @@ class MineDeleteTest extends TestCase
 		return new MineController(
 			'ocrflow',
 			$request,
-			new Mine($attention, new StoreOutcomes(), null, $rootFolder, $mountCache),
+			new Mine($attention, new StoreOutcomes(), null, $rootFolder, $mountCache, null, $rows),
 			$session,
 		);
 	}
@@ -186,6 +189,56 @@ class MineDeleteTest extends TestCase
 			->delete(11);
 
 		$this->assertSame(Http::STATUS_NOT_FOUND, $response->getStatus());
+	}
+
+	public function testDeletingAFileThatIsAlreadyGoneClearsItsStaleRows(): void
+	{
+		$rows = $this->createMock(JobStore::class);
+		$rows->expects($this->once())->method('deleteTerminalForFile')->with(11, '/alice/files/')->willReturn(2);
+		$rows->expects($this->once())->method('deleteQueuedForFile')->with(11, '/alice/files/')->willReturn(0);
+
+		$response = $this->controller(
+			new StoreAttention($this->createMock(JobStore::class), $this->createMock(Ledger::class), $this->createMock(EnqueueService::class)),
+			$this->rootFolder('alice', []),
+			rows: $rows,
+		)->delete(11);
+
+		$this->assertSame(Http::STATUS_NOT_FOUND, $response->getStatus());
+	}
+
+	public function testDeletingALiveFileAlsoClearsItsRows(): void
+	{
+		$node = $this->createMock(Node::class);
+		$node->method('getPath')->willReturn('/alice/files/scan.pdf');
+		$node->expects($this->once())->method('delete');
+
+		$rows = $this->createMock(JobStore::class);
+		$rows->expects($this->once())->method('deleteTerminalForFile')->with(7, '/alice/files/')->willReturn(1);
+		$rows->expects($this->once())->method('deleteQueuedForFile')->with(7, '/alice/files/')->willReturn(0);
+
+		$response = $this->controller(
+			new StoreAttention($this->createMock(JobStore::class), $this->createMock(Ledger::class), $this->createMock(EnqueueService::class)),
+			$this->rootFolder('alice', [7 => $node]),
+			rows: $rows,
+		)->delete(7);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+	}
+
+	public function testARefusedDeleteKeepsItsRows(): void
+	{
+		$rows = $this->createMock(JobStore::class);
+		$rows->expects($this->never())->method('deleteTerminalForFile');
+		$rows->expects($this->never())->method('deleteQueuedForFile');
+
+		$response = $this->controller(
+			new StoreAttention($this->createMock(JobStore::class), $this->createMock(Ledger::class), $this->createMock(EnqueueService::class)),
+			$this->rootFolder('alice', []),
+			heldBy: [9 => 'bob'],
+			rows: $rows,
+		)->delete(9);
+
+		$this->assertSame(Http::STATUS_FORBIDDEN, $response->getStatus());
 	}
 
 	public function testTheDeleteNeedsACsrfToken(): void

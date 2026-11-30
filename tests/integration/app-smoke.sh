@@ -1257,6 +1257,23 @@ grep -q '"deleted":1' /tmp/ocrflow-del-one || fail "the delete must report one d
 [ "$(trash_has bob mine-del-1.txt)" -ge 1 ] || fail "the deleted file is not in bob's trash bin — it was destroyed, not trashed"
 ok "mine/delete: own file leaves the folder and lands in the trash bin"
 
+# A row can outlive its file: the file is in trash (or deleted), but a terminal
+# job and a ledger row still put it on the worklist. Pressing Delete then used
+# to return 404 and leave the row standing — the user saw nothing happen.
+sql "INSERT INTO ${JOBS} (file_id, path, status, reason, reason_code, attempts, etag, created_at, finished_at) VALUES (${bob_fid1}, '/bob/files/mine-del-1.txt', 'skipped', 'error_source_file_zero_bytes', 'error_source_file_zero_bytes', 1, 'stale', 1700000000, 1700000000)" >/dev/null
+sql "INSERT INTO oc_ocrflow_files (file_id, path, status, reason, etag, updated_at) VALUES (${bob_fid1}, '/bob/files/mine-del-1.txt', 'skipped', 'error_source_file_zero_bytes', 'stale', 1700000000)" >/dev/null
+code=$(curl -s -o /tmp/ocrflow-del-stale -w '%{http_code}' -u "bob:bob-pass-123" -X DELETE \
+  -H 'OCS-APIRequest: true' -H 'Accept: application/json' \
+  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/mine/${bob_fid1}")
+[ "$code" = "404" ] || fail "deleting an already-gone file must stay 404, got $code body=$(cat /tmp/ocrflow-del-stale)"
+[ "$(sql "SELECT count(*) FROM ${JOBS} WHERE file_id=${bob_fid1}")" = "0" ] \
+  || fail "a 404 delete left the stale job row on the worklist"
+# The ledger is the file's settled verdict, not a worklist row. It stays: a
+# file restored from trash must not be OCR'd and billed again.
+[ "$(sql "SELECT count(*) FROM oc_ocrflow_files WHERE file_id=${bob_fid1}")" = "1" ] \
+  || fail "delete removed the ledger verdict; a restored file would be re-billed"
+ok "mine/delete: stale job rows clear, the ledger verdict stays"
+
 # A foreign id: 403, and carol's file is still there. This is the assertion that
 # makes the endpoint safe; "deleted:0" alone would not prove the delete was
 # never attempted.

@@ -3,6 +3,22 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.69 — 2026-12-01
+
+### Fixed
+
+- **Delete now removes the stale row, not just the file.** A row whose file was
+  already in the trash returned 404 and stayed on the worklist, so the button
+  looked dead. Delete now clears the caller's queued and terminal job rows on
+  both the success and already-gone paths.
+- **The ledger verdict survives a delete.** The file's `ocrflow_files` row is
+  kept, so a file restored from trash is not OCR'd and billed again.
+- **Delete only clears rows inside the caller's own path scope.** A mount-cache
+  miss cannot purge another user's rows by file id.
+- **Action feedback sits above the row list.** Load errors and action errors are
+  separate; a failed delete or retry is no longer reported below a long list or
+  as a read failure.
+
 ## 0.1.68 — 2026-11-27
 
 ### Added

@@ -30,8 +30,8 @@
 			</button>
 		</h3>
 		<!-- A failed load is not something to hide behind a collapsed section. -->
-		<NcNoteCard v-if="mineError" type="error">
-			{{ t('Could not read your files: {reason}', { reason: mineError }) }}
+		<NcNoteCard v-if="mineLoadError" type="error">
+			{{ t('Could not read your files: {reason}', { reason: mineLoadError }) }}
 		</NcNoteCard>
 		<div v-if="attentionOpen" id="ocrflow-panel-attention" class="ocrflow-panel__attention">
 			<p v-if="!mineLoaded" class="ocrflow-panel__empty">
@@ -71,6 +71,16 @@
 					<span class="ocrflow-panel__list-count">
 						{{ t('{shown} of {total} shown', { shown: mineRows.length, total: mineTotal }) }}
 					</span>
+				</div>
+
+				<!-- Action feedback belongs next to the rows it is about. The
+				     list can be long; a message below it is a message the
+				     person who pressed the row button never sees. -->
+				<div v-if="mineError || mineMessage" class="ocrflow-panel__mine-feedback" role="status">
+					<NcNoteCard v-if="mineError" type="error">
+						{{ t('Could not complete that action: {reason}', { reason: mineError }) }}
+					</NcNoteCard>
+					<p v-else class="ocrflow-panel__result">{{ mineMessage }}</p>
 				</div>
 
 				<!-- The tabs and the select-all bar are the controls for the list,
@@ -119,9 +129,6 @@
 				</div>
 			</template>
 		</div>
-		<p v-if="mineMessage" class="ocrflow-panel__result">
-			{{ mineMessage }}
-		</p>
 
 		<NcDialog
 			v-if="deleteTarget"
@@ -296,6 +303,7 @@ export default {
 			searchTimer: null,
 			mineLoaded: false,
 			mineError: '',
+			mineLoadError: '',
 			mineBusy: false,
 			mineMessage: '',
 			retrying: '',
@@ -543,7 +551,7 @@ export default {
 		async loadMine({ append = false, quiet = false } = {}) {
 			if (!quiet) {
 				this.mineBusy = true
-				this.mineError = ''
+				this.mineLoadError = ''
 			}
 			try {
 				const query = pageQuery({
@@ -574,6 +582,7 @@ export default {
 					this.selected = this.selected.filter((key) => keys.has(key))
 				}
 				this.mineLoaded = true
+				this.mineLoadError = ''
 			} catch (e) {
 				if (quiet) {
 					// A poll is not the user pressing Refresh: a blip keeps the
@@ -586,7 +595,7 @@ export default {
 				this.mineNextOffset = null
 				this.selected = []
 				this.mineMessage = ''
-				this.mineError = e?.response?.status ?? e?.message ?? 'unknown error'
+				this.mineLoadError = e?.response?.status ?? e?.message ?? 'unknown error'
 			} finally {
 				if (!quiet) {
 					this.mineBusy = false
@@ -993,6 +1002,10 @@ export default {
 
 /* The rows scroll, the controls above them do not: tabs and "select all shown"
    are how the list is read, so they stay where the eye already is. */
+.ocrflow-panel__mine-feedback{
+	margin: calc(var(--default-grid-baseline, 4px) * 2) 0;
+}
+
 .ocrflow-panel__mine-scroll{
 	max-height: 22rem;
 	overflow-y: auto;

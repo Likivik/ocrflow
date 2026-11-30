@@ -542,7 +542,7 @@ class JobStore
 	 *
 	 * @throws Exception
 	 */
-	public function deleteTerminalForFile(int $fileId): int
+	public function deleteTerminalForFile(int $fileId, ?string $pathPrefix = null): int
 	{
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete(self::JOBS)
@@ -551,6 +551,7 @@ class JobStore
 				[self::STATUS_DONE, self::STATUS_SKIPPED, self::STATUS_ERROR],
 				IQueryBuilder::PARAM_STR_ARRAY,
 			)));
+		$this->scopePath($qb, $pathPrefix);
 		return $qb->executeStatement();
 	}
 
@@ -566,13 +567,26 @@ class JobStore
 	 * that worker reports its own outcome (FileGone, which now reads as "the
 	 * file was deleted or moved"). History — done, skipped, error — stays.
 	 */
-	public function deleteQueuedForFile(int $fileId): int
+	public function deleteQueuedForFile(int $fileId, ?string $pathPrefix = null): int
 	{
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete(self::JOBS)
 			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('status', $qb->createNamedParameter(self::STATUS_QUEUED)));
+		$this->scopePath($qb, $pathPrefix);
 		return $qb->executeStatement();
+	}
+
+	/** Restrict a file-id delete to the caller's own path scope. */
+	private function scopePath(IQueryBuilder $qb, ?string $pathPrefix): void
+	{
+		if ($pathPrefix === null || $pathPrefix === '') {
+			return;
+		}
+		$qb->andWhere($qb->expr()->like(
+			'path',
+			$qb->createNamedParameter($this->db->escapeLikeParameter($pathPrefix) . '%'),
+		));
 	}
 
 	/**
