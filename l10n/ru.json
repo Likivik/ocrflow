@@ -31,6 +31,7 @@
 		"none (nothing is queued)": "none (ничего не ставится в очередь)",
 		"Your files that need attention": "Ваши файлы, требующие внимания",
 		"Could not read your files: {reason}": "Не удалось прочитать ваши файлы: {reason}",
+		"Could not complete that action: {reason}": "Не удалось выполнить действие: {reason}",
 		"Reading your files…": "Читаем ваши файлы…",
 		"Nothing of yours needs attention.": "Ни один ваш файл не требует внимания.",
 		"Filter by problem": "Фильтр по проблеме",

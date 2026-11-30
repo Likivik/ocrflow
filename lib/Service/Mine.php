@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\OcrFlow\Service;
 
+use OCA\OcrFlow\Storage\JobStore;
 use OCP\Files\Config\IUserMountCache;
 use OCP\Files\IRootFolder;
 use OCP\Files\NotFoundException;
@@ -55,6 +56,9 @@ class Mine
 		private ?IRootFolder $rootFolder = null,
 		private ?IUserMountCache $mountCache = null,
 		private ?RetryPolicy $retryPolicy = null,
+		// The rows that put a file on the worklist. Deleting the file must
+		// delete them too, or the row survives the action that removed it.
+		private ?JobStore $jobs = null,
 	) {
 	}
 
@@ -254,6 +258,7 @@ class Mine
 		} catch (NotFoundException) {
 			// No user folder at all: there is nothing of theirs to delete,
 			// and "gone" is the honest answer for every id they name.
+			$this->forgetFile($fileId, $prefix);
 			return self::DELETE_MISSING;
 		} catch (\Throwable $e) {
 			// A missing account lands here on some versions (NoUserException).
@@ -275,7 +280,9 @@ class Mine
 			// "403, not yours" is the honest answer, ids are global and
 			// guessable anyway, and the oracle never reveals anything the
 			// caller could act on.
-			return $this->heldByAnotherUser($uid, $fileId) ? self::DELETE_REFUSED : self::DELETE_MISSING;
+			return $this->heldByAnotherUser($uid, $fileId)
+				? self::DELETE_REFUSED
+				: $this->forgetAndMissing($fileId, $prefix);
 		}
 
 		// The one ownership rule, the same one the listing applies. A
@@ -301,7 +308,27 @@ class Mine
 			return self::DELETE_FAILED;
 		}
 
+		$this->forgetFile($fileId, $prefix);
 		return self::DELETE_DONE;
+	}
+
+	private function forgetAndMissing(int $fileId, string $prefix): string
+	{
+		$this->forgetFile($fileId, $prefix);
+		return self::DELETE_MISSING;
+	}
+
+	/**
+	 * Remove the caller's job rows for a file that is gone from their files
+	 * (trashed or deleted). The ledger row stays: it is the file's settled
+	 * verdict, and a file restored from trash must not be OCR'd and billed
+	 * again. The path predicate keeps a mount-cache miss from touching rows
+	 * that are not inside the caller's own scope.
+	 */
+	private function forgetFile(int $fileId, string $prefix): void
+	{
+		$this->jobs?->deleteQueuedForFile($fileId, $prefix);
+		$this->jobs?->deleteTerminalForFile($fileId, $prefix);
 	}
 
 	/**
