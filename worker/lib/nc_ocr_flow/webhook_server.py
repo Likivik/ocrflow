@@ -1843,7 +1843,7 @@ def _process_file(
             # /rescan retries it. See :func:`_assert_ocr_produced_blocks`.
             skip_reason = _assert_ocr_produced_blocks(result, nc_path)
             if skip_reason:
-                return {"path": nc_path, "skipped": True, "reason": skip_reason}
+                return _skip_outcome(nc_path, skip_reason, result)
 
             # Stamp PDF metadata: engine, timestamp, pages per engine
             with StageTimer("compose"):
@@ -1900,7 +1900,7 @@ def _process_file(
                 return {
                     "path": nc_path,
                     "output": pdf_nc_path,
-                    "engine": result.engine_used,
+                    **_engine_facts(result),
                     "vlm_pages": result.vlm_pages,
                     **_page_stats_keys(result.output_pdf),
                     "kept_source": True,
@@ -1910,7 +1910,7 @@ def _process_file(
             return {
                 "path": nc_path,
                 "output": pdf_nc_path,
-                "engine": result.engine_used,
+                **_engine_facts(result),
                 "vlm_pages": result.vlm_pages,
                 **_page_stats_keys(result.output_pdf),
                 # The app turns this into a move to the trash bin, after it
@@ -1987,7 +1987,7 @@ def _process_file(
             # :func:`_assert_ocr_produced_blocks` for the engine list.
             skip_reason = _assert_ocr_produced_blocks(result, nc_path)
             if skip_reason:
-                return {"path": nc_path, "skipped": True, "reason": skip_reason}
+                return _skip_outcome(nc_path, skip_reason, result)
 
             # Stamp PDF metadata: engine, timestamp, pages per engine
             with StageTimer("compose"):
@@ -2020,10 +2020,9 @@ def _process_file(
             return {
                 "path": nc_path,
                 "output": nc_path,
-                "engine": result.engine_used,
+                **_engine_facts(result),
                 # What the stamp we just wrote carries: the app's ledger row
                 # stores the pair, and the engine bar decides from it.
-                "engine_version": _engine_api_version(result.engine_used)[1],
                 "stamp_version": STAMP_VERSION,
                 "vlm_pages": result.vlm_pages,
                 **_page_stats_keys(result.output_pdf),
@@ -2343,6 +2342,31 @@ def _engine_slot(engine: str | None):
 
         raise EngineNotConfigured("no OCR engine configured for this job")
     return _ENGINE_SLOTS.get(key, _DEFAULT_SLOT)
+
+
+def _engine_facts(result) -> dict[str, str]:
+    """The provenance every engine outcome must carry.
+
+    One place computes the pair. Call sites spread the dict into their
+    outcome, so a skip cannot silently drop what the engine already knew.
+    """
+    engine = result.engine_used
+    return {
+        "engine": engine,
+        "engine_version": _engine_api_version(engine)[1],
+    }
+
+
+def _skip_outcome(nc_path: str, reason: str, result=None) -> dict[str, object]:
+    """A skip that names the engine when one actually looked."""
+    outcome: dict[str, object] = {
+        "path": nc_path,
+        "skipped": True,
+        "reason": reason,
+    }
+    if result is not None:
+        outcome.update(_engine_facts(result))
+    return outcome
 
 
 def _run_job(job: dict) -> None:
