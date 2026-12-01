@@ -55,11 +55,6 @@ class SpendPolicy
 	}
 
 	/**
-	 * What one run is expected to cost, in pages. A guess from the file's
-	 * size; the settle records what the engine really read. At least one:
-	 * a run that books nothing is a run that can be spent for free.
-	 */
-	/**
 	 * What one click may queue. Hard-capped at ours: the admin may lower one
 	 * click, not raise it. Queuing is free — the money is booked at claim —
 	 * so this is a politeness bound, not a budget.
@@ -72,8 +67,18 @@ class SpendPolicy
 		return min($asked, self::DEFAULT_PER_CLICK);
 	}
 
-	public function estimatePages(?int $size): int
+	/**
+	 * What one run is expected to cost, in pages. The exact count wins when
+	 * the caller could read it; the size guess is only a fallback for files
+	 * whose page tree cannot be read. Minimum one: a run that books nothing
+	 * is a run that can be spent for free.
+	 */
+	public function estimatePages(?int $size, ?int $pages = null): int
 	{
+		if ($pages !== null && $pages > 0) {
+			return $pages;
+		}
+
 		return max(1, (int) ceil((max(0, $size ?? 0)) / self::BYTES_PER_PAGE));
 	}
 }

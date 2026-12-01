@@ -15,7 +15,9 @@ use OCA\OcrFlow\Db\Job;
 use OCA\OcrFlow\Db\WorkerRegistry;
 use OCA\OcrFlow\Service\FileExchange;
 use OCA\OcrFlow\Service\Locks;
+use OCA\OcrFlow\Service\PdfPageCount;
 use OCA\OcrFlow\Service\RetryPolicy;
+use OCA\OcrFlow\Service\SpendPolicy;
 use OCA\OcrFlow\Storage\JobStore;
 use OCA\OcrFlow\Storage\SettlementService;
 use OCA\OcrFlow\Storage\SpendJournal;
@@ -165,7 +167,7 @@ class QueueClaimLockGateTest extends TestCase
 		return new Locks($manager, $root, $config, $this->logger);
 	}
 
-	private function controller(Locks $locks): QueueController
+	private function controller(Locks $locks, ?PdfPageCount $pageCount = null, ?SpendPolicy $spendPolicy = null): QueueController
 	{
 		$config = $this->createMock(IConfig::class);
 		$config->method('getAppValue')->willReturnCallback(
@@ -213,8 +215,9 @@ class QueueClaimLockGateTest extends TestCase
 			null,
 			null,
 			$this->spend,
-			null,
+			$spendPolicy,
 			$locks,
+			$pageCount,
 		);
 	}
 
@@ -299,5 +302,20 @@ class QueueClaimLockGateTest extends TestCase
 		$response = $this->controller($this->locks([], [11 => $currentPath]))->claim();
 
 		$this->assertSame($currentPath, $response->getData()['path']);
+	}
+
+	public function testClaimBooksTheExactPageCount(): void
+	{
+		$this->jobStore->method('queuedIds')->willReturn([1]);
+		$this->jobStore->method('setRunEtag')->willReturn(true);
+
+		$pageCount = $this->createMock(PdfPageCount::class);
+		$pageCount->expects($this->once())->method('forJob')->willReturn(8);
+
+		$this->spend->expects($this->once())->method('reserveForRun')
+			->with('u', 1, 1, 8)
+			->willReturn(true);
+
+		$this->controller($this->locks([]), $pageCount, new SpendPolicy())->claim();
 	}
 }
