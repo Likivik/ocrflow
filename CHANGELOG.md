@@ -3,6 +3,15 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.70 — 2026-12-01
+
+### Fixed
+
+- **A no-text verdict now records the engine that looked.** The worker already
+  knew `result.engine_used`, but its skip payload dropped it, so the worklist
+  said "Engine not recorded, no text to transcribe". Engine provenance now comes
+  from one helper and is carried by every engine outcome.
+
 ## 0.1.69 — 2026-12-01
 
 ### Fixed

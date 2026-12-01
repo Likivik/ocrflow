@@ -70,3 +70,21 @@ def test_engines_without_the_evidence_keep_the_old_behaviour():
 
     with pytest.raises(RuntimeError, match="produced 0 blocks"):
         webhook_server._assert_ocr_produced_blocks(_result(page, engine="minimax"), "/f.pdf")
+
+
+def test_no_text_skip_records_the_engine_that_looked():
+    """A no-text verdict must name its reader, not fall back to "unknown"."""
+    result = _result(_page(had_text=False), engine="google")
+
+    outcome = webhook_server._skip_outcome("/files/stamp.pdf", "no_text_detected", result)
+
+    assert outcome["engine"] == "google"
+    assert outcome["engine_version"] == webhook_server._engine_api_version("google")[1]
+    assert outcome["reason"] == "no_text_detected"
+
+
+def test_other_skips_do_not_invent_an_engine():
+    outcome = webhook_server._skip_outcome("/files/photo.jpg", "skip_classifier_says_photo")
+
+    assert "engine" not in outcome
+    assert "engine_version" not in outcome
