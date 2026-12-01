@@ -490,7 +490,8 @@ class QueueController extends OCSController
 		// cannot delete the replacement run's lock.
 		$job = null;
 		$node = null;
-		foreach ($this->jobStore->queuedIds(self::CLAIM_CANDIDATES) as $candidateId) {
+		$skipIds = $this->skipIdsParam();
+		foreach ($this->jobStore->queuedIds(self::CLAIM_CANDIDATES, $skipIds) as $candidateId) {
 			$candidate = $this->jobStore->claimById($candidateId, $this->workerName(), $this->workerId());
 			if ($candidate === null) {
 				continue;   // someone else got it between the list and the update
@@ -537,22 +538,83 @@ class QueueController extends OCSController
 			}
 		}
 
-		// The run is booked before the worker may spend it. Money leaves when
-		// the engine runs, so the gate is here — not at the button. "No budget"
-		// is its own answer: the worker sleeps and asks again, the job stays
-		// queued, and nothing is spent.
-		if (!$this->bookRun($job)) {
-			if ($node !== null) {
-				$this->locks?->releaseForRun($node, (string) $job->getClaimToken());
-			}
-			$this->jobStore->release($job->getId(), (string) $job->getClaimToken(), true);
+		// A claim is ownership only. The worker downloads the file, counts
+		// the pages it will actually OCR, and POSTs /book with that exact
+		// number before the engine may run. Booking an estimate here would
+		// charge pages the document may not have, or charge one page for a
+		// whole document and leave the rest of the run unaccounted.
+		return new DataResponse($job->toApi());
+	}
+
+	/**
+	 * Reserve the exact page count the worker counted, before the engine runs.
+	 *
+	 * A claim owns the document but books nothing. The worker downloads it,
+	 * reads the real page tree with PyMuPDF, and calls this once. 200 with
+	 * `wait=budget` means the day is spent and the job stays queued; the
+	 * worker releases the claim without burning an attempt and skips it for
+	 * the rest of the UTC day.
+	 */
+	#[PublicPage]
+	public function book(int $id): DataResponse
+	{
+		if (($denied = $this->denyIfNotWorker()) !== null) {
+			return $denied;
+		}
+		$job = $this->jobStore->getById($id);
+		if ($job === null) {
+			return new DataResponse(['message' => 'no such job'], Http::STATUS_NOT_FOUND);
+		}
+		$token = (string) $this->request->getHeader(Application::CLAIM_HEADER);
+		if (
+			$job->getStatus() !== JobStore::STATUS_CLAIMED
+			|| $job->getClaimToken() === null
+			|| $token === ''
+			|| !hash_equals($job->getClaimToken(), $token)
+		) {
 			return new DataResponse([
-				'wait' => 'budget',
-				'message' => 'today\'s page budget is spent; sleep and claim again later',
-			], Http::STATUS_OK);
+				'message' => 'this claim is no longer yours to book',
+				'reason_code' => 'error_worker_booking_mismatch',
+			], Http::STATUS_CONFLICT);
+		}
+		$pages = $this->nullableInt('pages');
+		if ($pages === null || $pages < 1) {
+			return new DataResponse(['message' => 'pages must be a positive integer'], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		if ($this->spend === null) {
+			return new DataResponse(['message' => 'spending is not configured'], Http::STATUS_SERVICE_UNAVAILABLE);
+		}
+		$attempts = (int) $job->getAttempts();
+		$state = $this->spend->runState($id, $attempts);
+		$existing = $this->spend->bookingUnits($id, $attempts);
+		if ($state === 'spent') {
+			return new DataResponse([
+				'message' => 'this run already has a closed spend row',
+				'reason_code' => 'error_worker_booking_mismatch',
+			], Http::STATUS_CONFLICT);
+		}
+		if ($state === 'reserved' && $existing !== null) {
+			if ($existing !== $pages) {
+				return new DataResponse([
+					'message' => 'this run is already booked for a different page count',
+					'reason_code' => 'error_worker_booking_mismatch',
+				], Http::STATUS_UNPROCESSABLE_ENTITY);
+			}
+			return new DataResponse(['id' => $id, 'booked' => $existing, 'already' => true]);
+		}
+		$uid = UserScope::ownerOf($job->getPath()) ?? 'unknown';
+		if (!$this->spend->reserveForRun($uid, $id, $attempts, $pages)) {
+			return new DataResponse(['wait' => 'budget'], Http::STATUS_OK);
+		}
+		$stored = $this->spend->bookingUnits($id, $attempts);
+		if ($stored !== null && $stored !== $pages) {
+			return new DataResponse([
+				'message' => 'this run is already booked for a different page count',
+				'reason_code' => 'error_worker_booking_mismatch',
+			], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}
 
-		return new DataResponse($job->toApi());
+		return new DataResponse(['id' => $id, 'booked' => $stored ?? $pages, 'already' => false]);
 	}
 
 	/**
@@ -682,6 +744,17 @@ class QueueController extends OCSController
 		$status = $this->nullableString('status') ?? JobStore::STATUS_DONE;
 		if (!in_array($status, [JobStore::STATUS_DONE, 'skipped'], true)) {
 			$status = JobStore::STATUS_DONE;
+		}
+		if (
+			$status === JobStore::STATUS_DONE
+			&& $this->spend !== null
+			&& $job !== null
+			&& $this->spend->bookingUnits($id, (int) $job->getAttempts()) === null
+		) {
+			return new DataResponse([
+				'message' => 'this run has no active booking; refuse to record a done result',
+				'reason_code' => 'error_worker_booking_mismatch',
+			], Http::STATUS_CONFLICT);
 		}
 
 		$reasonCode = $this->reasonCodeParam();
@@ -969,11 +1042,25 @@ class QueueController extends OCSController
 			return new DataResponse(['message' => 'no such job'], Http::STATUS_NOT_FOUND);
 		}
 		$token = (string) $this->request->getHeader(Application::CLAIM_HEADER);
-		$released = $this->jobStore->release($id, $token);
-		// A claim given back is a run that never spent: the day gets its
-		// units back the moment the run is not going to happen.
+		$withoutAttempt = $this->request->getParam('without_attempt', '') === '1';
+		if ($withoutAttempt && $this->spend?->bookingUnits($id, (int) $job->getAttempts()) !== null) {
+			// A run that holds a reservation has already been handed to an
+			// engine path; giving it back without an attempt would make the
+			// day's books disagree with the queue. The budget refusal happens
+			// before /book, so it arrives here with no active booking.
+			return new DataResponse([
+				'message' => 'this run still holds a booking; release it with an attempt',
+				'reason_code' => 'error_worker_booking_mismatch',
+			], Http::STATUS_CONFLICT);
+		}
+		$released = $this->jobStore->release($id, $token, $withoutAttempt);
 		if ($released) {
-			$this->spend?->releaseForRun($id, (int) $job->getAttempts());
+			// A claim given back is a run that never spent: the day gets its
+			// units back the moment the run is not going to happen. A budget
+			// release never booked, so there is nothing to give back.
+			if (!$withoutAttempt) {
+				$this->spend?->releaseForRun($id, (int) $job->getAttempts());
+			}
 			// The run is not going to happen: the file must not stay locked.
 			if ($job->getFileId() !== null) {
 				$this->locks?->releaseById($job->getFileId(), $token);
@@ -1131,6 +1218,28 @@ class QueueController extends OCSController
 	{
 		$value = $this->request->getParam($key);
 		return $value === null || $value === '' ? null : (int) $value;
+	}
+
+	/**
+	 * `skip_ids` is a bounded CSV of job ids this worker cannot afford today.
+	 * The app leaves them queued and offers the next candidate instead.
+	 *
+	 * @return int[]
+	 */
+	private function skipIdsParam(): array
+	{
+		$raw = trim((string) $this->request->getParam('skip_ids', ''));
+		if ($raw === '') {
+			return [];
+		}
+		$ids = [];
+		foreach (explode(',', $raw) as $part) {
+			$id = (int) trim($part);
+			if ($id > 0) {
+				$ids[$id] = $id;
+			}
+		}
+		return array_slice(array_values($ids), 0, self::CLAIM_CANDIDATES);
 	}
 
 	/**

@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\OcrFlow\Storage;
 
+use OCA\OcrFlow\Service\SpendPolicy;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 
@@ -47,7 +48,20 @@ class SpendJournal
 	public function __construct(
 		private readonly IDBConnection $db,
 		private readonly int $capPages = self::DEFAULT_CAP,
+		private readonly ?SpendPolicy $policy = null,
 	) {
+	}
+
+	/**
+	 * The cap the journal actually enforces.
+	 *
+	 * The panel's `spend_daily_cap_pages` is display-only if this stays the
+	 * constructor default: the old journal read the hardcoded 2000 while the
+	 * panel promised the configured number.
+	 */
+	public function capPages(): int
+	{
+		return $this->policy?->capPages() ?? $this->capPages;
 	}
 
 	/**
@@ -61,8 +75,23 @@ class SpendJournal
 	{
 		$units = max(1, $estimateUnits);
 		$day = gmdate('Y-m-d');
+		$state = $this->runState($jobId, $attempts);
+		if ($state === 'spent') {
+			return true; // the caller refuses this closed run
+		}
+		if ($state === 'reserved') {
+			return true; // already booked; the caller compares the units
+		}
+		if ($state === 'released') {
+			if ($this->sumToday($uid, $day) + $units > $this->capPages()) {
+				return false;
+			}
+			$this->reactivateRun($jobId, $attempts, $uid, $day, $units);
 
-		if ($this->sumToday($uid, $day) + $units > $this->capPages) {
+			return true;
+		}
+
+		if ($this->sumToday($uid, $day) + $units > $this->capPages()) {
 			return false;
 		}
 
@@ -90,7 +119,7 @@ class SpendJournal
 		// Two writers can pass the sum at the same moment. If the post-insert
 		// sum walked past the cap, this row gives its units back — the
 		// overshoot is bounded to one run and never grows.
-		if ($this->sumToday($uid, $day) > $this->capPages) {
+		if ($this->sumToday($uid, $day) > $this->capPages()) {
 			$this->transitionRun($jobId, $attempts, 'reserved', 'released', null, time());
 
 			return false;
@@ -183,15 +212,66 @@ class SpendJournal
 		$qb->executeStatement();
 	}
 
-	protected function hasRun(int $jobId, int $attempts): bool
+	public function hasRun(int $jobId, int $attempts): bool
+	{
+		return $this->runState($jobId, $attempts) !== null;
+	}
+
+	/**
+	 * The run's state, or null when this run has no row.
+	 *
+	 * `reserved` is the only state that owns units. A `released` row is a run
+	 * that gave its units back and can be booked again; a `spent` row is
+	 * closed forever.
+	 */
+	public function runState(int $jobId, int $attempts): ?string
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->select($qb->createFunction('1'))->from(self::TABLE)
+		$qb->select('state')->from(self::TABLE)
 			->where($qb->expr()->eq('job_id', $qb->createNamedParameter($jobId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('attempts', $qb->createNamedParameter($attempts, IQueryBuilder::PARAM_INT)))
 			->setMaxResults(1);
+		$row = $qb->executeQuery()->fetch();
 
-		return $qb->executeQuery()->fetch() !== false;
+		return $row === false ? null : (string) $row['state'];
+	}
+
+	/**
+	 * The units this run currently reserves, or null when it holds no booking.
+	 */
+	public function bookingUnits(int $jobId, int $attempts): ?int
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('units')->from(self::TABLE)
+			->where($qb->expr()->eq('job_id', $qb->createNamedParameter($jobId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('attempts', $qb->createNamedParameter($attempts, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('state', $qb->createNamedParameter('reserved')))
+			->setMaxResults(1);
+		$row = $qb->executeQuery()->fetch();
+
+		return $row === false ? null : (int) $row['units'];
+	}
+
+	/**
+	 * Re-use a released row for the same run. The worker's budget release
+	 * decremented the attempt, so the next claim has the same
+	 * `(job_id, attempts)` — a fresh insert would collide and the job would
+	 * be refused as closed even though nothing was spent.
+	 */
+	protected function reactivateRun(int $jobId, int $attempts, string $uid, string $day, int $units): void
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update(self::TABLE)
+			->set('uid', $qb->createNamedParameter($uid))
+			->set('day', $qb->createNamedParameter($day))
+			->set('units', $qb->createNamedParameter($units, IQueryBuilder::PARAM_INT))
+			->set('state', $qb->createNamedParameter('reserved'))
+			->set('created_at', $qb->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+			->set('settled_at', $qb->createNamedParameter(null, IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('job_id', $qb->createNamedParameter($jobId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('attempts', $qb->createNamedParameter($attempts, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('state', $qb->createNamedParameter('released')));
+		$qb->executeStatement();
 	}
 
 	protected function transitionRun(int $jobId, int $attempts, string $fromState, string $toState, ?int $units, int $now): bool

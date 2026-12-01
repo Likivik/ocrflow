@@ -1751,6 +1751,23 @@ def _assert_ocr_produced_blocks(result, nc_path: str) -> str | None:
     return None
 
 
+def _book_before_engine(
+    book: Callable[[Path], object] | None,
+    pdf_path: Path,
+    job_id: int | None,
+) -> None:
+    """Count the PDF and reserve it, or refuse to run unbooked.
+
+    The app's `done` handler refuses a run with no active booking, so an
+    unbooked engine run would burn the document and then lose the result.
+    """
+    if job_id is None:
+        return
+    if book is None:
+        raise RuntimeError("no booking callback: refusing to run a queued job unbooked")
+    book(pdf_path)
+
+
 def _process_file(
     nc_path: str,
     node_id: int,
@@ -1758,6 +1775,7 @@ def _process_file(
     force: bool = False,
     job_id: int | None = None,
     claim_token: str | None = None,
+    book: Callable[[Path], object] | None = None,
 ) -> dict:
     """Download, OCR, upload back. Returns result dict.
 
@@ -1831,6 +1849,7 @@ def _process_file(
                 pdf_path = _image_to_pdf(local_file)
             recognize_timer = StageTimer("recognize")
             with recognize_timer:
+                _book_before_engine(book, pdf_path, job_id)
                 result = process_pdf(pdf_path, engine=engine)
                 # Billable pages: what the engine was asked to read.
                 recognize_timer.cost_pages = _page_stats_keys(result.output_pdf).get("pages", 0)
@@ -1978,6 +1997,7 @@ def _process_file(
             log.info("OCR-ing PDF (engine=%s force=%s): %s", engine, force, nc_path)
             recognize_timer = StageTimer("recognize")
             with recognize_timer:
+                _book_before_engine(book, local_file, job_id)
                 result = process_pdf(local_file, engine=engine)
                 # Billable pages: what the engine was asked to read.
                 recognize_timer.cost_pages = _page_stats_keys(result.output_pdf).get("pages", 0)

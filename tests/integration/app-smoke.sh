@@ -564,6 +564,17 @@ claim_one() {
 
 jobs_for() { sql "SELECT count(*) FROM ${JOBS} WHERE path LIKE '%/$1'"; }
 
+# A queued worker counts the file and books the exact page count before the
+# engine runs. The smoke fixture is a two-page produced PDF; the count is not
+# what this suite proves (worker/tests/test_pagecount_booking.py does), only
+# that the app accepts the booking and lets the run settle.
+book_one() {
+  code=$(curl -s -o /tmp/ocrflow-book -w '%{http_code}' -X POST -H 'OCS-APIRequest: true' \
+    -H 'Accept: application/json' -H "X-OcrFlow-Secret: ${secret}" -H "X-OcrFlow-Claim: ${token}" \
+    -d 'pages=2' "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/book")
+  [ "$code" = "200" ] || fail "booking the claimed job should be 200, got $code body=$(cat /tmp/ocrflow-book)"
+}
+
 # -- [real-db] test 6: the write-back settles the produced file -------------
 sql "DELETE FROM ${JOBS}" >/dev/null   # this section starts from an empty queue
 printf '\xff\xd8\xff\xe0settled' > /tmp/ocrflow-settled.jpg
@@ -571,6 +582,7 @@ curl -s -o /dev/null -u "${ADMIN_USER}:${ADMIN_PASS}" -X PUT --data-binary @/tmp
   "$BASE/remote.php/dav/files/${ADMIN_USER}/settled.jpg" || fail "WebDAV upload of settled.jpg failed"
 sleep 2
 claim_one
+book_one
 printf '%%PDF-1.7 produced by ocrflow\n' > /tmp/ocrflow-produced.pdf
 code=$(curl -s -o /tmp/ocrflow-resultfile -w '%{http_code}' -X POST -H 'OCS-APIRequest: true' \
   -H 'Accept: application/json' -H "X-OcrFlow-Secret: ${secret}" -H "X-OcrFlow-Claim: ${token}" \
@@ -619,6 +631,7 @@ curl -s -o /dev/null -u "${ADMIN_USER}:${ADMIN_PASS}" -X PUT --data-binary @/tmp
   "$BASE/remote.php/dav/files/${ADMIN_USER}/below.jpg" || fail "WebDAV upload of below.jpg failed"
 sleep 2
 claim_one
+book_one
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'OCS-APIRequest: true' \
   -H "X-OcrFlow-Secret: ${secret}" -H "X-OcrFlow-Claim: ${token}" \
   --data-binary @/tmp/ocrflow-produced.pdf \
@@ -723,6 +736,7 @@ curl -s -o /dev/null -u "${ADMIN_USER}:${ADMIN_PASS}" -X PUT --data-binary @/tmp
   "$BASE/remote.php/dav/files/${ADMIN_USER}/conflict.jpg" || fail "WebDAV upload of conflict.jpg failed"
 sleep 2
 claim_one
+book_one
 
 echo "== the ladder: file() hashes the exact bytes it serves"
 code=$(curl -s -o /tmp/ocrflow-conflict-bytes -w '%{http_code}' -H 'OCS-APIRequest: true' \
@@ -813,6 +827,7 @@ curl -s -o /dev/null -u "${ADMIN_USER}:${ADMIN_PASS}" -X PUT --data-binary @/tmp
   "$BASE/remote.php/dav/files/${ADMIN_USER}/inplace.jpg" || fail "WebDAV upload of inplace.jpg failed"
 sleep 2
 claim_one
+book_one
 code=$(curl -s -o /tmp/ocrflow-inplace-fetch -w '%{http_code}' -H 'OCS-APIRequest: true' \
   -H "X-OcrFlow-Secret: ${secret}" -H "X-OcrFlow-Claim: ${token}" \
   "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/file")
@@ -1016,6 +1031,7 @@ curl -s -o /dev/null -u "${ADMIN_USER}:${ADMIN_PASS}" -X PUT --data-binary @/tmp
   "$BASE/remote.php/dav/files/${ADMIN_USER}/decide.jpg" || fail "WebDAV upload of decide.jpg failed"
 sleep 2
 claim_one
+book_one
 # Fetch the claimed bytes first: that is what arms source_sha256, so the
 # later overwrite is a detectable conflict (the ladder's stash rung).
 curl -s -o /tmp/ocrflow-decide-bytes -H 'OCS-APIRequest: true' \
@@ -1075,6 +1091,7 @@ curl -s -o /dev/null -u "${ADMIN_USER}:${ADMIN_PASS}" -X PUT --data-binary @/tmp
   "$BASE/remote.php/dav/files/${ADMIN_USER}/discard.jpg" || fail "WebDAV upload of discard.jpg failed"
 sleep 2
 claim_one
+book_one
 # Arm source_sha256 the same way, so the overwrite conflicts.
 curl -s -o /tmp/ocrflow-discard-bytes -H 'OCS-APIRequest: true' \
   -H "X-OcrFlow-Secret: ${secret}" -H "X-OcrFlow-Claim: ${token}" \

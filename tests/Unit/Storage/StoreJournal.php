@@ -54,15 +54,45 @@ class StoreJournal extends SpendJournal
 		$this->rows[] = $row;
 	}
 
-	protected function hasRun(int $jobId, int $attempts): bool
+	public function hasRun(int $jobId, int $attempts): bool
+	{
+		return $this->runState($jobId, $attempts) !== null;
+	}
+
+	public function runState(int $jobId, int $attempts): ?string
 	{
 		foreach ($this->rows as $row) {
 			if ($row['job_id'] === $jobId && $row['attempts'] === $attempts) {
-				return true;
+				return (string) $row['state'];
 			}
 		}
 
-		return false;
+		return null;
+	}
+
+	public function bookingUnits(int $jobId, int $attempts): ?int
+	{
+		foreach ($this->rows as $row) {
+			if ($row['job_id'] === $jobId && $row['attempts'] === $attempts && $row['state'] === 'reserved') {
+				return (int) $row['units'];
+			}
+		}
+
+		return null;
+	}
+
+	protected function reactivateRun(int $jobId, int $attempts, string $uid, string $day, int $units): void
+	{
+		foreach ($this->rows as $i => $row) {
+			if ($row['job_id'] === $jobId && $row['attempts'] === $attempts && $row['state'] === 'released') {
+				$this->rows[$i]['uid'] = $uid;
+				$this->rows[$i]['day'] = $day;
+				$this->rows[$i]['units'] = $units;
+				$this->rows[$i]['state'] = 'reserved';
+				$this->rows[$i]['created_at'] = time();
+				$this->rows[$i]['settled_at'] = null;
+			}
+		}
 	}
 
 	protected function transitionRun(int $jobId, int $attempts, string $fromState, string $toState, ?int $units, int $now): bool

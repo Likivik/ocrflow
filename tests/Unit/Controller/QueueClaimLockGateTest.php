@@ -243,9 +243,9 @@ class QueueClaimLockGateTest extends TestCase
 	{
 		$this->jobStore->method('queuedIds')->willReturn([1, 2]);
 
-		$this->spend->expects($this->once())->method('reserveForRun')
-			->with('u', 2, 1, 1)
-			->willReturn(true);
+		// A claim is ownership only: the worker books the exact page count
+		// after it downloads and counts the file.
+		$this->spend->expects($this->never())->method('reserveForRun');
 		$this->settlement->expects($this->never())->method('finish');
 
 		$this->controller($this->locks(refused: [11]))->claim();
@@ -303,18 +303,15 @@ class QueueClaimLockGateTest extends TestCase
 
 		$this->assertSame($currentPath, $response->getData()['path']);
 	}
-
-	public function testClaimBooksTheExactPageCount(): void
+public function testClaimDoesNotBookThePageCount(): void
 	{
 		$this->jobStore->method('queuedIds')->willReturn([1]);
 		$this->jobStore->method('setRunEtag')->willReturn(true);
 
 		$pageCount = $this->createMock(PdfPageCount::class);
-		$pageCount->expects($this->once())->method('forJob')->willReturn(8);
+		$pageCount->expects($this->never())->method('forJob');
 
-		$this->spend->expects($this->once())->method('reserveForRun')
-			->with('u', 1, 1, 8)
-			->willReturn(true);
+		$this->spend->expects($this->never())->method('reserveForRun');
 
 		$this->controller($this->locks([]), $pageCount, new SpendPolicy())->claim();
 	}
