@@ -3,6 +3,16 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.71 — 2026-12-02
+
+### Fixed
+
+- **A PDF's page count is read before its run is booked.** A byte-size guess
+  estimated an 8-page, 92 MB design deck as 1,846 pages and blocked its queue
+  against the daily page cap. The claim now runs `pdfinfo`, books the real
+  count, and falls back to the size guess only when the page tree cannot be
+  read.
+
 ## 0.1.70 — 2026-12-01
 
 ### Fixed
