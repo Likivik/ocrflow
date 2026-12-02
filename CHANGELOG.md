@@ -3,6 +3,17 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.72 — 2026-12-03
+
+### Fixed
+
+- **The worker counts the PDF it will actually OCR, then books that exact
+  number.** A claim now owns the document and books nothing; the worker
+  downloads it, reads the page tree with PyMuPDF, and POSTs `/book` before the
+  engine starts. A file the counter cannot open fails before spending, a
+  refused booking releases the claim without burning an attempt, and a run
+  with no active booking cannot record `done`.
+
 ## 0.1.71 — 2026-12-02
 
 ### Fixed

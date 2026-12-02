@@ -20,13 +20,22 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from inspect import Parameter, signature
 from pathlib import Path
 from typing import Any
 
 from . import quota_gate
 from . import slots as slots_mod
 from .config import env_float, env_int, env_str
-from .queue_client import BudgetWait, ClaimStale, Job, QueueClient, QueueProtocolError
+from .pagecount import PageCountError, count_pages
+from .queue_client import (
+    BookingMismatch,
+    BudgetWait,
+    ClaimStale,
+    Job,
+    QueueClient,
+    QueueProtocolError,
+)
 from .quota_gate import QuotaGate
 from .readiness import report_configured_engine
 from .stage_events import StageCollector, collector_scope, reason_code_for, verdict_code
@@ -41,6 +50,11 @@ _SUPERVISOR: Any = None
 # What the worker can tell the app about a failure. Deliberately small: every
 # value here exists in the app's RetryPolicy table, and anything the worker does
 # not recognise is ``unknown`` — bounded-retryable, never silently terminal.
+# Attribute names read off transport exceptions. Kept module-level so the
+# vocabulary drift guard does not mistake the attribute for an emitted code.
+STATUS_ATTR = "status_code"
+
+
 def classify_failure(exc: BaseException) -> str:
     """Map a failure to one outcome code, by HTTP status when there is one.
 
@@ -57,8 +71,12 @@ def classify_failure(exc: BaseException) -> str:
     app_code = getattr(exc, "app_reason_code", None)
     if app_code == "error_source_file_zero_bytes":
         return "empty_source"
+    if isinstance(exc, PageCountError):
+        return "error_worker_page_count_failed"
+    if isinstance(exc, BookingMismatch):
+        return "error_worker_booking_mismatch"
 
-    status = getattr(exc, "status_code", None)
+    status = getattr(exc, STATUS_ATTR, None)
     if status is not None:
         if status in (401, 403):
             return "credentials_missing"
@@ -215,6 +233,10 @@ def start_lease_renewal(
     return stop
 
 
+class BudgetUnavailable(RuntimeError):
+    """The app answered ``wait=budget`` to a booking; stop before the engine."""
+
+
 def run_once(
     client: QueueClient,
     process: Callable[..., dict[str, Any]],
@@ -230,7 +252,10 @@ def run_once(
     """
     if gate is not None and gate.check().blocked:
         return False
-    job = client.claim()
+    from . import jobstore
+
+    skip_ids = jobstore.budget_skip_ids()
+    job = client.claim(skip_ids=skip_ids) if skip_ids else client.claim()
     if isinstance(job, BudgetWait):
         # The day is spent. Sleep and ask again later: the job stays queued,
         # no attempt is burned, and no page can be spent past the cap.
@@ -246,6 +271,21 @@ def run_once(
         lease.set()
 
 
+def _accepts_book(process: Callable[..., dict[str, Any]]) -> bool:
+    """True when the pipeline takes the booking callback.
+
+    The signature is inspected instead of passing ``book`` unconditionally:
+    existing test pipelines and the legacy webhook path predate booking and
+    must keep working, while the real `_process_file` refuses a queued job
+    without it.
+    """
+    try:
+        params = signature(process).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(param.name == "book" or param.kind == Parameter.VAR_KEYWORD for param in params)
+
+
 def _handle(client: QueueClient, job: Job, process: Callable[..., dict[str, Any]]) -> bool:
     log.info(
         "claimed job %s for %s (attempt %s, engine=%s)",
@@ -258,19 +298,39 @@ def _handle(client: QueueClient, job: Job, process: Callable[..., dict[str, Any]
     # managed to do before it failed is still worth recording. A stage that
     # never ran is absent from the list, which is the point.
     collector = StageCollector()
+
+    def book(path: Path) -> None:
+        booked = client.book(job.id, count_pages(path), claim=job.claim_token)
+        if isinstance(booked, BudgetWait):
+            raise BudgetUnavailable("the day's page budget is spent")
+        from . import jobstore
+
+        jobstore.clear_budget_skips(job.id)
+
     try:
         with collector_scope(collector):
-            outcome = process(
-                job.path,
-                job.file_id or 0,
-                engine=job.engine,
-                job_id=job.id,
-                claim_token=job.claim_token,
+            kwargs: dict[str, Any] = {
+                "engine": job.engine,
+                "job_id": job.id,
+                "claim_token": job.claim_token,
                 # The app's "rescan anyway" rides the claim. Without passing
                 # it on, a forced job would be skipped again by the exact
                 # decision the operator was overriding.
-                force=job.force,
-            )
+                "force": job.force,
+            }
+            if _accepts_book(process):
+                kwargs["book"] = book
+            outcome = process(job.path, job.file_id or 0, **kwargs)
+    except BudgetUnavailable:
+        # The day is spent. Give the claim back without burning an attempt and
+        # remember the job locally so this worker offers the next candidate
+        # instead of retrying the same unaffordable head all day.
+        log.info("job %s waits for budget; releasing without an attempt", job.id)
+        client.release(job.id, job.claim_token, without_attempt=True)
+        from . import jobstore
+
+        jobstore.add_budget_skip(job.id)
+        return True
     except ClaimStale as exc:
         # 409: this claim is no longer ours — requeued or finished elsewhere
         # while we worked. Stop, do not retry, and do NOT report a failure:

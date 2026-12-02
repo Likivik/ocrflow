@@ -272,6 +272,18 @@ class OutcomeCatalog
 			'short' => 'Result for a missing job',
 			'actor' => 'worker',
 		],
+		'error_worker_page_count_failed' => [
+			'verdict' => 'needs_fix',
+			'text' => 'The PDF page count could not be read, so the run was refused before spending.',
+			'short' => 'Page count unreadable',
+			'actor' => 'owner',
+		],
+		'error_worker_booking_mismatch' => [
+			'verdict' => 'needs_fix',
+			'text' => 'The worker and the spend booking disagree about this run.',
+			'short' => 'Booking mismatch',
+			'actor' => 'deployment',
+		],
 	];
 
 

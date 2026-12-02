@@ -282,6 +282,16 @@ CREATE TABLE IF NOT EXISTS usage (
     pages  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (day, engine)
 );
+
+-- Jobs this worker cannot afford today. The app answers ``wait=budget``; the
+-- worker leaves the job queued and asks for the next candidate instead of
+-- retrying the same head all day. UTC day, so the list resets when the cap
+-- does. This is a single-instance mitigation, not the server-side fix.
+CREATE TABLE IF NOT EXISTS budget_skips (
+    day    TEXT NOT NULL,
+    job_id INTEGER NOT NULL,
+    PRIMARY KEY (day, job_id)
+);
 """
 
 
@@ -890,6 +900,54 @@ def record_update(job: dict[str, Any]) -> None:
 
 
 # --- Read API --------------------------------------------------------------
+
+
+def _utc_day() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def add_budget_skip(job_id: int) -> None:
+    """Remember that this job did not fit today's page budget."""
+    try:
+        init()
+        with _connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO budget_skips (day, job_id) VALUES (?, ?)",
+                (_utc_day(), int(job_id)),
+            )
+    except sqlite3.Error as exc:
+        _fail("add_budget_skip", exc)
+
+
+def budget_skip_ids(limit: int = 50) -> list[int]:
+    """Job ids this worker should not offer again today."""
+    try:
+        init()
+        with _connect() as conn:
+            rows = conn.execute(
+                "SELECT job_id FROM budget_skips WHERE day = ? ORDER BY job_id LIMIT ?",
+                (_utc_day(), max(1, int(limit))),
+            ).fetchall()
+        return [int(row[0]) for row in rows]
+    except sqlite3.Error as exc:
+        _fail("budget_skip_ids", exc)
+        return []
+
+
+def clear_budget_skips(job_id: int | None = None) -> None:
+    """Drop today's skip list, or one job from it after a successful booking."""
+    try:
+        init()
+        with _connect() as conn:
+            if job_id is None:
+                conn.execute("DELETE FROM budget_skips")
+            else:
+                conn.execute(
+                    "DELETE FROM budget_skips WHERE day = ? AND job_id = ?",
+                    (_utc_day(), int(job_id)),
+                )
+    except sqlite3.Error as exc:
+        _fail("clear_budget_skips", exc)
 
 
 def claim_next() -> dict | None:

@@ -100,6 +100,24 @@ class ClaimStale(QueueProtocolError):
     """
 
 
+class BookingMismatch(QueueProtocolError):
+    """The app refused the page count: this run is already booked for another.
+
+    A 422 is not a transport failure and must not be retried as one: the
+    stored row is the truth, and running the engine would spend pages the
+    books do not know about.
+    """
+
+
+@dataclass(frozen=True)
+class Booking:
+    """The app's answer to ``POST /queue/{id}/book``."""
+
+    job_id: int
+    pages: int
+    already: bool
+
+
 @dataclass(frozen=True)
 class Job:
     """One unit of work, exactly as the app describes it."""
@@ -180,21 +198,71 @@ class QueueClient:
 
     # -- worker plane ----------------------------------------------------
 
-    def claim(self) -> Job | BudgetWait | None:
+    def claim(self, skip_ids: list[int] | None = None) -> Job | BudgetWait | None:
         """Ask for one job.
 
         ``None`` means the queue is empty, not that we failed. ``BudgetWait``
         means the day's page budget is spent: the job was given back and the
         only right move is to sleep and ask again later.
+
+        ``skip_ids`` are jobs this worker cannot afford today. The app leaves
+        them queued and considers the next candidate; the list is bounded by
+        the app's own claim-candidate window.
         """
         headers = {WORKER_ID_HEADER: str(self.worker_id)} if self.worker_id is not None else None
-        response = self._post("queue/next", extra_headers=headers)
+        data = {"skip_ids": ",".join(str(int(i)) for i in skip_ids)} if skip_ids else None
+        response = self._post("queue/next", data=data, extra_headers=headers)
         if response.status_code == 204:
             return None
         payload = self._data(response)
         if isinstance(payload, dict) and payload.get("wait") == "budget":
             return BudgetWait()
         return Job.from_api(payload)
+
+    def book(self, job_id: int, pages: int, claim: str | None = None) -> Booking | BudgetWait:
+        """Reserve exactly ``pages`` against the job's run.
+
+        The engine must not start until this succeeds. A 422 is the app saying
+        the stored row already has another page count (:class:`BookingMismatch`);
+        a 5xx is transport and is retried. Nothing else is accepted.
+        """
+        response = self._post_retrying(
+            f"queue/{job_id}/book",
+            data={"pages": int(pages)},
+            claim=claim,
+        )
+        if response.status_code == 422:
+            raise BookingMismatch(
+                f"job {job_id}: the app refused the page count",
+                status_code=422,
+                app_reason_code=self._reason_code(response),
+            )
+        if response.status_code == 404 or response.status_code == 405:
+            # An older app has no /book route. Running unbooked would spend
+            # pages the books never see, so refuse rather than fall back.
+            raise QueueProtocolError(
+                f"job {job_id}: the app has no /book route; refusing to run unbooked",
+                status_code=response.status_code,
+            )
+        payload = self._data(response)
+        if isinstance(payload, dict) and payload.get("wait") == "budget":
+            return BudgetWait()
+        try:
+            booked = int(payload["booked"])
+            returned_id = int(payload["id"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise QueueProtocolError(
+                f"book answered without an id/booked pair: {payload!r}"
+            ) from exc
+        if returned_id != int(job_id):
+            raise QueueProtocolError(f"book answered for job {returned_id}, not {job_id}")
+        if booked != int(pages):
+            raise BookingMismatch(
+                f"job {job_id}: asked to book {pages}, app stored {booked}",
+                status_code=422,
+                app_reason_code="error_worker_booking_mismatch",
+            )
+        return Booking(job_id=returned_id, pages=booked, already=bool(payload.get("already")))
 
     def register(self, version: str | None = None) -> int:
         """Register in the app's worker registry; answer our row id.
@@ -312,13 +380,69 @@ class QueueClient:
             return False
         return response.status_code == 200
 
-    def release(self, job_id: int, claim: str | None = None) -> bool:
-        """Give the claim back without a verdict, when reporting failed."""
+    def release(
+        self,
+        job_id: int,
+        claim: str | None = None,
+        without_attempt: bool = False,
+    ) -> bool:
+        """Give the claim back without a verdict, when reporting failed.
+
+        ``without_attempt`` is for a run the app refused for budget: no money
+        left the box and the attempt must not be burned. The app refuses the
+        flag when this run still holds a booking.
+        """
+        data = {"without_attempt": "1"} if without_attempt else None
         try:
-            response = self._post(f"queue/{job_id}/release", claim=claim)
+            response = self._post(f"queue/{job_id}/release", data=data, claim=claim)
         except ClaimStale:
             return False
         return response.status_code == 200
+
+    def _post_retrying(
+        self,
+        path: str,
+        data: dict[str, Any] | None = None,
+        claim: str | None = None,
+    ) -> requests.Response:
+        """POST a non-outcome request, retrying only transport answers.
+
+        Used by ``/book``: a 5xx or a dropped connection says nothing about
+        the run, and a retry is safe because the app's booking is idempotent
+        for one ``(job, attempt)``. A 409 is the claim and must propagate.
+        """
+        delays = (0, 1, 4, 16)
+        last: Exception | None = None
+        for attempt, delay in enumerate(delays):
+            if delay:
+                time.sleep(delay)
+            try:
+                return self._post(path, data=data, claim=claim)
+            except ClaimStale:
+                raise
+            except (QueueProtocolError, requests.RequestException) as exc:
+                last = exc
+                status = getattr(exc, "status_code", None)
+                if status is not None and status < 500:
+                    raise
+                log.warning(
+                    "book %s: attempt %d/%d failed: %s",
+                    path,
+                    attempt + 1,
+                    len(delays),
+                    exc,
+                )
+        raise QueueProtocolError(f"could not book {path} after {len(delays)} attempts: {last}")
+
+    @staticmethod
+    def _reason_code(response: requests.Response) -> str | None:
+        try:
+            body = response.json()
+        except Exception:
+            return None
+        data = ((body.get("ocs") or {}).get("data") or {}) if isinstance(body, dict) else {}
+        code = data.get("reason_code") if isinstance(data, dict) else None
+        return str(code) if code else None
 
     def _post_settling(
         self,

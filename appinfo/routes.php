@@ -13,6 +13,9 @@ return [
         // worker only presents the shared secret, so no account credential
         // exists for it to hold.
         ['name' => 'queue#file', 'url' => '/api/v1/queue/{id}/file', 'verb' => 'GET'],
+        // Reserve the exact page count the worker counted, before the engine
+        // runs. A claim owns the document; this is the only spend write.
+        ['name' => 'queue#book', 'url' => '/api/v1/queue/{id}/book', 'verb' => 'POST'],
         // The result, written back the same way. The worker never touches
         // WebDAV: it hands the app bytes, the app stores them as the owner.
         ['name' => 'queue#putFile', 'url' => '/api/v1/queue/{id}/file', 'verb' => 'PUT'],

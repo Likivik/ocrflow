@@ -192,13 +192,21 @@ class JobStore
 	 *
 	 * @return int[]
 	 */
-	public function queuedIds(int $limit = 50): array
+	public function queuedIds(int $limit = 50, array $excludeIds = []): array
 	{
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('id')->from(self::JOBS)
 			->where($qb->expr()->eq('status', $qb->createNamedParameter(self::STATUS_QUEUED)))
 			->orderBy('id', 'ASC')
 			->setMaxResults(max(1, $limit));
+		if ($excludeIds !== []) {
+			// Bound as an integer array. A scalar bind turns NOT IN into a
+			// string comparison, which silently re-offers the skipped jobs.
+			$qb->andWhere($qb->expr()->notIn('id', $qb->createNamedParameter(
+				array_map('intval', $excludeIds),
+				IQueryBuilder::PARAM_INT_ARRAY,
+			)));
+		}
 		$rows = $qb->executeQuery()->fetchAll();
 
 		return array_map(static fn (array $row): int => (int) $row['id'], $rows);

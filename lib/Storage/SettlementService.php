@@ -97,9 +97,16 @@ class SettlementService
 	 * Zero is a real number — an empty file was read and cost nothing, and a
 	 * book that rounds it up to one page is a book that lies by rounding.
 	 */
-	private function settleRun(\OCA\OcrFlow\Db\Job $job, ?int $pages): void
+	private function settleRun(\OCA\OcrFlow\Db\Job $job, ?int $pages, string $status = self::STATUS_DONE): void
 	{
 		if ($this->spend === null) {
+			return;
+		}
+		if ($status === self::STATUS_SKIPPED) {
+			// A skip is a decision, not a run: no pages were charged. Release
+			// the reservation; `spent/0` would put units in the day's charge
+			// and claim money that never left.
+			$this->spend->releaseForRun($job->getId(), $job->getAttempts());
 			return;
 		}
 		$this->spend->settleForRun($job->getId(), $job->getAttempts(), max(0, $pages));
@@ -152,7 +159,7 @@ class SettlementService
 		$updated = $qb->executeStatement() === 1;
 
 		if ($updated) {
-			$this->settleRun($job, isset($result['pages']) ? (int) $result['pages'] : null);
+			$this->settleRun($job, isset($result['pages']) ? (int) $result['pages'] : null, $status);
 			$this->ledger->recordFile($job, $status, $result);
 			// The stage events are part of the same outcome as the job row:
 			// they are written only when the guarded UPDATE actually

@@ -82,6 +82,10 @@ REASON_CODES: dict[str, str] = {
     "engine_timeout": "error_provider_timed_out",
     # The decoder refused the file: too many pixels to open at all.
     "image_too_large": "error_image_too_large",
+    # The PDF page counter could not open the file the engine would read.
+    "error_worker_page_count_failed": "error_worker_page_count_failed",
+    # The app's booking disagreed with the worker's counted pages.
+    "error_worker_booking_mismatch": "error_worker_booking_mismatch",
     "worker_error": "error_worker_unclassified",
     "unknown": "error_worker_sent_unknown_code",
     "error_worker_job_reference_stale": "error_worker_job_reference_stale",
