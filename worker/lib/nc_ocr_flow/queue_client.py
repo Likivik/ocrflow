@@ -226,11 +226,23 @@ class QueueClient:
         the stored row already has another page count (:class:`BookingMismatch`);
         a 5xx is transport and is retried. Nothing else is accepted.
         """
-        response = self._post_retrying(
-            f"queue/{job_id}/book",
-            data={"pages": int(pages)},
-            claim=claim,
-        )
+        try:
+            response = self._post_retrying(
+                f"queue/{job_id}/book",
+                data={"pages": int(pages)},
+                claim=claim,
+            )
+        except ClaimStale as exc:
+            # The app uses 409 for both "this claim is stale" and "this run
+            # already has a closed spend row". Only the code separates them;
+            # treating the second as a stale claim hides a money mismatch.
+            if exc.app_reason_code == "error_worker_booking_mismatch":
+                raise BookingMismatch(
+                    f"job {job_id}: the app refused the booking",
+                    status_code=409,
+                    app_reason_code=exc.app_reason_code,
+                ) from exc
+            raise
         if response.status_code == 422:
             raise BookingMismatch(
                 f"job {job_id}: the app refused the page count",
@@ -709,6 +721,7 @@ class QueueClient:
             raise ClaimStale(
                 f"the app refused this claim reference on {path}" + (f" ({body})" if body else ""),
                 status_code=409,
+                app_reason_code=body or None,
             )
         if response.status_code >= 500:
             raise QueueProtocolError(

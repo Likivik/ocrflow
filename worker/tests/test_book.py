@@ -9,6 +9,7 @@ import requests
 from nc_ocr_flow.queue_client import (
     Booking,
     BookingMismatch,
+    ClaimStale,
     QueueClient,
 )
 
@@ -74,6 +75,40 @@ def test_a_422_is_a_booking_mismatch_not_a_protocol_error() -> None:
         assert exc.status_code == 422
     else:
         raise AssertionError("a 422 must raise BookingMismatch")
+
+
+def test_a_409_with_the_mismatch_code_is_a_booking_mismatch() -> None:
+    session = FakeSession(
+        FakeResponse(
+            409,
+            ocs(
+                {
+                    "message": "this run already has a closed spend row",
+                    "reason_code": "error_worker_booking_mismatch",
+                },
+                409,
+            ),
+        )
+    )
+
+    try:
+        client(session).book(7, 8, claim="tok")
+    except BookingMismatch as exc:
+        assert exc.status_code == 409
+        assert exc.app_reason_code == "error_worker_booking_mismatch"
+    else:
+        raise AssertionError("a 409 naming a booking mismatch must not look like ClaimStale")
+
+
+def test_a_bare_409_is_still_a_stale_claim() -> None:
+    session = FakeSession(FakeResponse(409, ocs({"message": "stale"}, 409)))
+
+    try:
+        client(session).book(7, 8, claim="tok")
+    except ClaimStale:
+        pass
+    else:
+        raise AssertionError("a 409 without the mismatch code is a stale claim")
 
 
 def test_a_500_then_200_is_retried() -> None:
