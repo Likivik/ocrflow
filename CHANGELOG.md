@@ -3,6 +3,17 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.74 — 2026-12-03
+
+### Fixed
+
+- **Rescan no longer resets a job's attempt counter.** Spend is keyed by
+  `(job_id, attempts)`; resetting to zero made the next claim reuse a key with
+  a settled booking, so `/book` answered `error_worker_booking_mismatch` and
+  the rescan failed after being told it had requeued. The claim increments the
+  counter, so a forced run now gets a fresh spend key.
+- App-only; worker stays 0.4.2.
+
 ## 0.1.73 — 2026-12-03
 
 ### Fixed
