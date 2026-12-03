@@ -445,9 +445,7 @@ class Outcomes
 			// row text while sitting in Decide, one click from paying to
 			// re-OCR them. A missing version is missing evidence, not a
 			// verdict.
-			$version = is_string($row['engine_version'] ?? null) && $row['engine_version'] !== ''
-				? $row['engine_version']
-				: null;
+			$version = $this->runtimeVersion($row);
 			if ($version === null) {
 				return $this->tabRow(
 					$row,
@@ -478,6 +476,15 @@ class Outcomes
 
 	/**
 	 * @param array<string, mixed> $row
+	 */
+	private function runtimeVersion(array $row): ?string
+	{
+		$version = $row['engine_runtime_version'] ?? null;
+		return is_string($version) && $version !== '' ? $version : null;
+	}
+
+	/**
+	 * @param array<string, mixed> $row
 	 * @return array<string, mixed>
 	 */
 	private function tabRow(array $row, string $verdict, bool $done = false, ?string $note = null): array
@@ -495,7 +502,11 @@ class Outcomes
 			'attempts' => null,
 			'finished_at' => ($row['updated_at'] ?? null) !== null ? (int) $row['updated_at'] : null,
 			'engine' => ($row['engine'] ?? null) !== null && $row['engine'] !== '' ? (string) $row['engine'] : null,
-			'engine_version' => ($row['engine_version'] ?? null) !== null && $row['engine_version'] !== '' ? (string) $row['engine_version'] : null,
+			'engine_api' => ($row['engine_api'] ?? null) !== null && $row['engine_api'] !== '' ? (string) $row['engine_api'] : null,
+			'engine_runtime_name' => ($row['engine_runtime_name'] ?? null) !== null && $row['engine_runtime_name'] !== '' ? (string) $row['engine_runtime_name'] : null,
+			'engine_runtime_version' => $this->runtimeVersion($row),
+			'engine_model' => ($row['engine_model'] ?? null) !== null && $row['engine_model'] !== '' ? (string) $row['engine_model'] : null,
+			'engine_version' => $this->runtimeVersion($row),
 			'pages' => null,
 			'etag' => ($row['etag'] ?? null) !== null ? (string) $row['etag'] : null,
 			'pending' => false,
@@ -524,7 +535,11 @@ class Outcomes
 			'attempts' => null,
 			'finished_at' => ($stash['created_at'] ?? null) !== null ? (int) $stash['created_at'] : null,
 			'engine' => ($stash['engine'] ?? null) !== null && $stash['engine'] !== '' ? (string) $stash['engine'] : null,
-			'engine_version' => ($stash['engine_version'] ?? null) !== null && $stash['engine_version'] !== '' ? (string) $stash['engine_version'] : null,
+			'engine_api' => ($stash['engine_api'] ?? null) !== null && $stash['engine_api'] !== '' ? (string) $stash['engine_api'] : null,
+			'engine_runtime_name' => ($stash['engine_runtime_name'] ?? null) !== null && $stash['engine_runtime_name'] !== '' ? (string) $stash['engine_runtime_name'] : null,
+			'engine_runtime_version' => $this->runtimeVersion($stash),
+			'engine_model' => ($stash['engine_model'] ?? null) !== null && $stash['engine_model'] !== '' ? (string) $stash['engine_model'] : null,
+			'engine_version' => $this->runtimeVersion($stash),
 			'pages' => ($stash['pages'] ?? null) !== null ? (int) $stash['pages'] : null,
 			'etag' => ($stash['etag'] ?? null) !== null ? (string) $stash['etag'] : null,
 			'pending' => true,
@@ -546,7 +561,7 @@ class Outcomes
 			return [];
 		}
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('id', 'file_id', 'path', 'status', 'reason', 'engine', 'engine_version', 'etag', 'updated_at')
+		$qb->select('id', 'file_id', 'path', 'status', 'reason', 'engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'etag', 'updated_at')
 			->from(self::LEDGER);
 		return $qb->executeQuery()->fetchAll();
 	}
@@ -563,7 +578,7 @@ class Outcomes
 			return [];
 		}
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('id', 'file_id', 'etag', 'artifact_path', 'engine', 'engine_version', 'pages', 'created_at', 'status')
+		$qb->select('id', 'file_id', 'etag', 'artifact_path', 'engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'pages', 'created_at', 'status')
 			->from(self::PENDING)
 			->where($qb->expr()->eq('status', $qb->createNamedParameter('pending')));
 		return $qb->executeQuery()->fetchAll();

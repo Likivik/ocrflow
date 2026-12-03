@@ -261,7 +261,10 @@ class QueueController extends OCSController
 					$written['size'],
 					$written['etag'],
 					$this->nullableString('engine') ?? $job->getEngine(),
-					$this->nullableString('engine_version'),
+					$this->nullableString('engine_api'),
+					$this->nullableString('engine_runtime_name'),
+					$this->engineRuntimeVersion(),
+					$this->engineModel(),
 					isset($written['sha256']) ? (string) $written['sha256'] : null,
 					isset($written['mtime']) ? (int) $written['mtime'] : null,
 				);
@@ -387,7 +390,10 @@ class QueueController extends OCSController
 				$stored['size'],
 				$stored['etag'],
 				$this->nullableString('engine') ?? $job->getEngine(),
-				$this->nullableString('engine_version'),
+				$this->nullableString('engine_api'),
+				$this->nullableString('engine_runtime_name'),
+				$this->engineRuntimeVersion(),
+				$this->engineModel(),
 			);
 		} catch (\Throwable $e) {
 			$this->logger->warning('ocrflow: job ' . $id . ' stored a result file but the ledger settle failed: ' . $e->getMessage());
@@ -757,7 +763,11 @@ class QueueController extends OCSController
 			'reason_code' => $reasonCode,
 			'retryable' => $reasonCode === null ? null : $decision['retryable'],
 			'engine' => $this->nullableString('engine'),
-			'engine_version' => $this->nullableString('engine_version'),
+			'engine_api' => $this->nullableString('engine_api'),
+			'engine_runtime_name' => $this->nullableString('engine_runtime_name'),
+			'engine_runtime_version' => $this->engineRuntimeVersion(),
+			'engine_model' => $this->engineModel(),
+			'engine_version' => $this->engineRuntimeVersion() ?? $this->engineModel(),
 			'pages' => $this->nullableInt('pages'),
 			'chars' => $this->nullableInt('chars'),
 			'stamp_version' => $this->nullableString('stamp_version'),
@@ -945,7 +955,10 @@ class QueueController extends OCSController
 					$job->getEtag(),
 					$body,
 					$this->nullableString('engine') ?? $job->getEngine(),
-					$this->nullableString('engine_version'),
+					$this->nullableString('engine_api'),
+					$this->nullableString('engine_runtime_name'),
+					$this->engineRuntimeVersion(),
+					$this->engineModel(),
 					$this->nullableInt('pages'),
 				);
 				$stashed = true;
@@ -967,7 +980,11 @@ class QueueController extends OCSController
 			'reason_code' => 'skip_source_changed_result_saved',
 			'retryable' => false,
 			'engine' => $this->nullableString('engine'),
-			'engine_version' => $this->nullableString('engine_version'),
+			'engine_api' => $this->nullableString('engine_api'),
+			'engine_runtime_name' => $this->nullableString('engine_runtime_name'),
+			'engine_runtime_version' => $this->engineRuntimeVersion(),
+			'engine_model' => $this->engineModel(),
+			'engine_version' => $this->engineRuntimeVersion() ?? $this->engineModel(),
 			'pages' => $this->nullableInt('pages'),
 			'stage_events' => $this->stageEventsParam(),
 		], $claimToken);
@@ -1194,6 +1211,16 @@ class QueueController extends OCSController
 	{
 		$value = $this->request->getParam($key);
 		return $value === null || $value === '' ? null : (string) $value;
+	}
+
+	private function engineRuntimeVersion(): ?string
+	{
+		return $this->nullableString('engine_runtime_version');
+	}
+
+	private function engineModel(): ?string
+	{
+		return $this->nullableString('engine_model');
 	}
 
 	private function nullableInt(string $key): ?int

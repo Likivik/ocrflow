@@ -200,11 +200,11 @@ class QueueControllerWriteLadderTest extends TestCase
 		$this->pending = $this->createMock(PendingResults::class);
 		$this->pending->expects($this->once())
 			->method('stash')
-			->with(42, 'old-etag', $this->anything(), 'google', '3.15.0', 12);
+			->with(42, 'old-etag', $this->anything(), 'google', null, null, '3.15.0', null, 12);
 
 		$finish = [];
 		$response = $this->controller(
-			['engine' => 'google', 'engine_version' => '3.15.0', 'pages' => '12'],
+			['engine' => 'google', 'engine_runtime_version' => '3.15.0', 'pages' => '12'],
 			'old-etag',
 			$files,
 			$finish,
@@ -219,6 +219,30 @@ class QueueControllerWriteLadderTest extends TestCase
 		$this->assertSame('skipped', $payload['status']);
 		$this->assertTrue($payload['applied']);
 		$this->assertTrue($payload['stashed']);
+	}
+
+	public function testAMinimaxModelIsStashedAsAModelNotAVersion(): void
+	{
+		$files = $this->exchange('edited-etag', hash('sha256', 'the EDITED bytes'));
+		$files->expects($this->never())->method('createBeside');
+		$files->expects($this->never())->method('replace');
+
+		$this->pending = $this->createMock(PendingResults::class);
+		$this->pending->expects($this->once())
+			->method('stash')
+			->with(42, 'old-etag', $this->anything(), 'minimax', null, null, null, 'MiniMax-M3', 1);
+
+		$finish = [];
+		$response = $this->controller(
+			['engine' => 'minimax', 'engine_model' => 'MiniMax-M3', 'pages' => '1'],
+			'old-etag',
+			$files,
+			$finish,
+			hash('sha256', 'the ORIGINAL bytes'),
+		)->resultFile(7);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertTrue($response->getData()['stashed']);
 	}
 
 	/**

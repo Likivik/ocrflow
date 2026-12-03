@@ -86,7 +86,10 @@ class PendingResults
 		?string $etag,
 		$body,
 		?string $engine,
-		?string $engineVersion,
+		?string $engineApi,
+		?string $engineRuntimeName,
+		?string $engineRuntimeVersion,
+		?string $engineModel,
 		?int $pages,
 	): void {
 		$name = self::artifactName($fileId, $etag);
@@ -117,7 +120,7 @@ class PendingResults
 			}
 		}
 
-		$this->recordRow($fileId, $etag, $name, $engine, $engineVersion, $pages, time());
+		$this->recordRow($fileId, $etag, $name, $engine, $engineApi, $engineRuntimeName, $engineRuntimeVersion, $engineModel, $pages, time());
 	}
 
 	/**
@@ -328,7 +331,7 @@ class PendingResults
 	protected function fetchRow(int $id): ?array
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('id', 'file_id', 'etag', 'artifact_path', 'engine', 'engine_version', 'pages', 'created_at', 'status')
+		$qb->select('id', 'file_id', 'etag', 'artifact_path', 'engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'pages', 'created_at', 'status')
 			->from(self::TABLE)
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, \PDO::PARAM_INT)))
 			->setMaxResults(1);
@@ -431,7 +434,10 @@ class PendingResults
 		?string $etag,
 		string $artifact,
 		?string $engine,
-		?string $engineVersion,
+		?string $engineApi,
+		?string $engineRuntimeName,
+		?string $engineRuntimeVersion,
+		?string $engineModel,
 		?int $pages,
 		int $createdAt,
 	): void {
@@ -442,7 +448,10 @@ class PendingResults
 				'etag' => $qb->createNamedParameter($etag),
 				'artifact_path' => $qb->createNamedParameter($artifact),
 				'engine' => $qb->createNamedParameter($engine),
-				'engine_version' => $qb->createNamedParameter($engineVersion),
+				'engine_api' => $qb->createNamedParameter($engineApi),
+				'engine_runtime_name' => $qb->createNamedParameter($engineRuntimeName),
+				'engine_runtime_version' => $qb->createNamedParameter($engineRuntimeVersion),
+				'engine_model' => $qb->createNamedParameter($engineModel),
 				'pages' => $qb->createNamedParameter($pages, \PDO::PARAM_INT),
 				'created_at' => $qb->createNamedParameter($createdAt, \PDO::PARAM_INT),
 				'status' => $qb->createNamedParameter(self::STATUS_PENDING),
@@ -462,7 +471,10 @@ class PendingResults
 		$u->update(self::TABLE)
 			->set('artifact_path', $u->createNamedParameter($artifact))
 			->set('engine', $u->createNamedParameter($engine))
-			->set('engine_version', $u->createNamedParameter($engineVersion))
+			->set('engine_api', $u->createNamedParameter($engineApi))
+			->set('engine_runtime_name', $u->createNamedParameter($engineRuntimeName))
+			->set('engine_runtime_version', $u->createNamedParameter($engineRuntimeVersion))
+			->set('engine_model', $u->createNamedParameter($engineModel))
 			->set('pages', $u->createNamedParameter($pages, \PDO::PARAM_INT))
 			->set('created_at', $u->createNamedParameter($createdAt, \PDO::PARAM_INT))
 			->set('status', $u->createNamedParameter(self::STATUS_PENDING))

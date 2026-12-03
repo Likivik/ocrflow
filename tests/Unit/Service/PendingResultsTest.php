@@ -92,7 +92,7 @@ class PendingResultsTest extends TestCase
 
 	public function testStashWritesTheBytesIntoAppdata(): void
 	{
-		$this->service->stash(42, 'old-etag', self::stream(self::BODY), 'tesseract', '5.3.0', 3);
+		$this->service->stash(42, 'old-etag', self::stream(self::BODY), 'tesseract', null, 'tesseract', '5.3.0', null, 3);
 
 		$artifact = PendingResults::artifactName(42, 'old-etag');
 		$this->assertSame([$artifact], array_keys($this->artifacts), 'exactly one artifact');
@@ -108,8 +108,8 @@ class PendingResultsTest extends TestCase
 
 	public function testARepeatStashForTheSameVersionSupersedes(): void
 	{
-		$this->service->stash(42, 'old-etag', self::stream(self::BODY), 'tesseract', '5.3.0', 3);
-		$this->service->stash(42, 'old-etag', self::stream('a newer result for the same version'), 'tesseract', '5.3.0', 3);
+		$this->service->stash(42, 'old-etag', self::stream(self::BODY), 'tesseract', null, 'tesseract', '5.3.0', null, 3);
+		$this->service->stash(42, 'old-etag', self::stream('a newer result for the same version'), 'tesseract', null, 'tesseract', '5.3.0', null, 3);
 
 		$this->assertCount(1, $this->artifacts, 'one artifact per (file_id, etag), superseded in place');
 		$this->assertSame('a newer result for the same version', reset($this->artifacts));
@@ -117,8 +117,8 @@ class PendingResultsTest extends TestCase
 
 	public function testDifferentVersionsKeepDifferentArtifacts(): void
 	{
-		$this->service->stash(42, 'etag-a', self::stream('result A'), null, null, null);
-		$this->service->stash(42, 'etag-b', self::stream('result B'), null, null, null);
+		$this->service->stash(42, 'etag-a', self::stream('result A'), null, null, null, null, null, null);
+		$this->service->stash(42, 'etag-b', self::stream('result B'), null, null, null, null, null, null);
 		$this->assertCount(2, $this->artifacts);
 	}
 
@@ -140,7 +140,7 @@ class PendingResultsTest extends TestCase
 
 	public function testTotalArtifactBytesCountsThePendingArtifacts(): void
 	{
-		$this->service->stash(42, 'a', self::stream(self::BODY), null, null, null);
+		$this->service->stash(42, 'a', self::stream(self::BODY), null, null, null, null, null, null);
 		$this->service->paths = array_column($this->service->rows, 'artifact_path');
 		$this->assertSame(strlen(self::BODY), $this->service->totalArtifactBytes());
 	}
@@ -164,7 +164,7 @@ class PendingResultsTest extends TestCase
 
 	public function testSweepExpiredDeletesTheArtifactBytes(): void
 	{
-		$this->service->stash(42, 'old-etag', self::stream(self::BODY), null, null, null);
+		$this->service->stash(42, 'old-etag', self::stream(self::BODY), null, null, null, null, null, null);
 		$this->assertNotEmpty($this->artifacts);
 
 		// The row the (real-db) sweep would have selected as expired.
@@ -178,7 +178,7 @@ class PendingResultsTest extends TestCase
 
 	public function testSweepIsANoOpWhenRetentionIsDisabled(): void
 	{
-		$this->service->stash(42, 'old-etag', self::stream(self::BODY), null, null, null);
+		$this->service->stash(42, 'old-etag', self::stream(self::BODY), null, null, null, null, null, null);
 		$disabled = $this->serviceWith('0');
 		$disabled->expired = $disabled->rows;
 
@@ -210,7 +210,10 @@ class RecordingPendingResults extends PendingResults
 		?string $etag,
 		string $artifact,
 		?string $engine,
-		?string $engineVersion,
+		?string $engineApi,
+		?string $engineRuntimeName,
+		?string $engineRuntimeVersion,
+		?string $engineModel,
 		?int $pages,
 		int $createdAt,
 	): void {
@@ -220,7 +223,11 @@ class RecordingPendingResults extends PendingResults
 			'etag' => $etag,
 			'artifact_path' => $artifact,
 			'engine' => $engine,
-			'engine_version' => $engineVersion,
+			'engine_api' => $engineApi,
+			'engine_runtime_name' => $engineRuntimeName,
+			'engine_runtime_version' => $engineRuntimeVersion,
+			'engine_model' => $engineModel,
+			'engine_version' => $engineRuntimeVersion,
 			'pages' => $pages,
 			'created_at' => $createdAt,
 		];

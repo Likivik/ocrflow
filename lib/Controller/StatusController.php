@@ -125,11 +125,12 @@ class StatusController extends OCSController
 				foreach ($report['read_by_engine'] as $engineRow) {
 					$engine = $engineRow['engine'];
 					$version = $engineRow['version'];
+					$model = $engineRow['model'] ?? null;
 					$label2 = OutcomeCatalog::engine($engine, $version);
 					// A known version below the bar is the one case worth
 					// re-reading; an unknown version is unknown, not bad.
 					$rows[] = \OCA\OcrFlow\Report\CategoryRow::of(
-						($engine ?? '') . '|' . ($version ?? ''),
+						($engine ?? '') . '|' . ($version ?? '') . '|' . ($model ?? ''),
 						$label2,
 						$engineRow['count'],
 						null,

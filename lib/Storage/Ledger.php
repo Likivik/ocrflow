@@ -56,13 +56,14 @@ class Ledger
 	 * engine that wrote them clear today's bar". The row carries only facts;
 	 * {@see EnginePolicy::stampVerdict()} derives the verdict at enqueue.
 	 *
-	 * @return array{engine: ?string, engine_version: ?string}|null
+	 * @return array{engine: ?string, engine_api: ?string, engine_runtime_name: ?string,
+	 *               engine_runtime_version: ?string, engine_model: ?string, engine_version: ?string}|null
 	 * @throws Exception
 	 */
 	public function settledForVersion(int $fileId, ?string $etag): ?array
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('engine', 'engine_version')->from(self::FILES)
+		$qb->select('engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model')->from(self::FILES)
 			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->in('reason', $qb->createNamedParameter(
 				$this->retryPolicy->spellingsOf('skip_ocred_by_ocrflow'),
@@ -74,9 +75,17 @@ class Ledger
 		if ($row === false) {
 			return null;
 		}
+		$version = isset($row['engine_runtime_version']) && is_string($row['engine_runtime_version']) && $row['engine_runtime_version'] !== ''
+			? $row['engine_runtime_version']
+			: null;
+
 		return [
 			'engine' => isset($row['engine']) && is_string($row['engine']) && $row['engine'] !== '' ? $row['engine'] : null,
-			'engine_version' => isset($row['engine_version']) && is_string($row['engine_version']) && $row['engine_version'] !== '' ? $row['engine_version'] : null,
+			'engine_api' => isset($row['engine_api']) && is_string($row['engine_api']) && $row['engine_api'] !== '' ? $row['engine_api'] : null,
+			'engine_runtime_name' => isset($row['engine_runtime_name']) && is_string($row['engine_runtime_name']) && $row['engine_runtime_name'] !== '' ? $row['engine_runtime_name'] : null,
+			'engine_runtime_version' => $version,
+			'engine_model' => isset($row['engine_model']) && is_string($row['engine_model']) && $row['engine_model'] !== '' ? $row['engine_model'] : null,
+			'engine_version' => $version,
 		];
 	}
 
@@ -162,14 +171,14 @@ class Ledger
 	 * files came to be labelled "engine not recorded".
 	 *
 	 * @param list<int> $fileIds
-	 * @return array<int, array{status: mixed, reason: mixed, engine: mixed, engine_version: mixed}>
+	 * @return array<int, array{status: mixed, reason: mixed, engine: mixed, engine_version: mixed, engine_api: mixed, engine_runtime_name: mixed, engine_runtime_version: mixed, engine_model: mixed}>
 	 */
 	public function ledgerRowsFor(array $fileIds): array
 	{
 		$out = [];
 		foreach (array_chunk($fileIds, self::IN_CHUNK) as $chunk) {
 			$qb = $this->db->getQueryBuilder();
-			$qb->select('file_id', 'status', 'reason', 'engine', 'engine_version')
+			$qb->select('file_id', 'status', 'reason', 'engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model')
 				->from(self::FILES)
 				->where($qb->expr()->in('file_id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
 			foreach ($qb->executeQuery()->fetchAll() as $row) {
@@ -177,7 +186,11 @@ class Ledger
 					'status' => $row['status'],
 					'reason' => $row['reason'],
 					'engine' => $row['engine'],
-					'engine_version' => $row['engine_version'],
+					'engine_version' => $row['engine_runtime_version'],
+					'engine_api' => $row['engine_api'],
+					'engine_runtime_name' => $row['engine_runtime_name'],
+					'engine_runtime_version' => $row['engine_runtime_version'],
+					'engine_model' => $row['engine_model'],
 				];
 			}
 		}
@@ -269,22 +282,24 @@ class Ledger
 	 * by whom" — the question a person actually has. Job rows are runs; the
 	 * ledger is the state of the file.
 	 *
-	 * @return list<array{engine: ?string, version: ?string, count: int}>
+	 * @return list<array{engine: ?string, version: ?string, model: ?string, count: int}>
 	 */
 	public function provenanceCounts(): array
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('engine', 'engine_version')
+		$qb->select('engine', 'engine_runtime_version', 'engine_model')
 			->selectAlias($qb->func()->count('*'), 'n')
 			->from(self::FILES)
 			->groupBy('engine')
-			->groupBy('engine_version')
+			->groupBy('engine_runtime_version')
+			->groupBy('engine_model')
 			->orderBy('n', 'DESC');
 		$out = [];
 		foreach ($qb->executeQuery()->fetchAll() as $row) {
 			$out[] = [
 				'engine' => isset($row['engine']) && $row['engine'] !== '' ? (string) $row['engine'] : null,
-				'version' => isset($row['engine_version']) && $row['engine_version'] !== '' ? (string) $row['engine_version'] : null,
+				'version' => isset($row['engine_runtime_version']) && $row['engine_runtime_version'] !== '' ? (string) $row['engine_runtime_version'] : null,
+				'model' => isset($row['engine_model']) && $row['engine_model'] !== '' ? (string) $row['engine_model'] : null,
 				'count' => (int) $row['n'],
 			];
 		}
@@ -372,6 +387,10 @@ class Ledger
 		} elseif ($reason === null && isset($result['reason']) && is_string($result['reason'])) {
 			$reason = $result['reason'];
 		}
+		$engine = $result['engine'] ?? null;
+		$model = $result['engine_model'] ?? null;
+		$runtimeVersion = $result['engine_runtime_version'] ?? null;
+
 		$this->writeLedger(
 			$job->getFileId(),
 			$job->getPath(),
@@ -379,8 +398,11 @@ class Ledger
 			$job->getEtag(),
 			$status,
 			$reason,
-			$result['engine'] ?? null,
-			$result['engine_version'] ?? null,
+			$engine,
+			$result['engine_api'] ?? null,
+			$result['engine_runtime_name'] ?? null,
+			$runtimeVersion,
+			$model,
 			$result['stamp_version'] ?? null,
 			// What the file looks like after the run, so "already processed?"
 			// can be answered without trusting an etag a lock moves on purpose.
@@ -440,7 +462,10 @@ class Ledger
 		string $status,
 		?string $reason,
 		?string $engine,
-		?string $engineVersion,
+		?string $engineApi,
+		?string $engineRuntimeName,
+		?string $engineRuntimeVersion,
+		?string $engineModel,
 		?string $stampVersion,
 		?string $settledSha256 = null,
 		?bool $settledUnderLock = null,
@@ -448,7 +473,7 @@ class Ledger
 		bool $settle = false,
 	): void {
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('id', 'etag', 'reason', 'engine', 'engine_version', 'stamp_version')->from(self::FILES)
+		$qb->select('id', 'etag', 'reason', 'engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'stamp_version')->from(self::FILES)
 			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
 			->setMaxResults(1);
 		$existing = $qb->executeQuery()->fetch();
@@ -468,7 +493,10 @@ class Ledger
 		) {
 			$etag = $existing['etag'];
 			$engine = is_string($existing['engine'] ?? null) ? $existing['engine'] : $engine;
-			$engineVersion = is_string($existing['engine_version'] ?? null) ? $existing['engine_version'] : $engineVersion;
+			$engineApi = is_string($existing['engine_api'] ?? null) && $existing['engine_api'] !== '' ? $existing['engine_api'] : $engineApi;
+			$engineRuntimeName = is_string($existing['engine_runtime_name'] ?? null) && $existing['engine_runtime_name'] !== '' ? $existing['engine_runtime_name'] : $engineRuntimeName;
+			$engineRuntimeVersion = is_string($existing['engine_runtime_version'] ?? null) && $existing['engine_runtime_version'] !== '' ? $existing['engine_runtime_version'] : $engineRuntimeVersion;
+			$engineModel = is_string($existing['engine_model'] ?? null) && $existing['engine_model'] !== '' ? $existing['engine_model'] : $engineModel;
 			$stampVersion = is_string($existing['stamp_version'] ?? null) ? $existing['stamp_version'] : $stampVersion;
 		}
 
@@ -499,9 +527,12 @@ class Ledger
 			'status' => $w->createNamedParameter($status),
 			'reason' => $w->createNamedParameter($reason),
 			'engine' => $w->createNamedParameter($engine),
+			'engine_api' => $w->createNamedParameter($engineApi),
+			'engine_runtime_name' => $w->createNamedParameter($engineRuntimeName),
 			// What the engine bar is compared against: a file OCR'd below
 			// the bar is a redo candidate, not a frozen verdict.
-			'engine_version' => $w->createNamedParameter($engineVersion),
+			'engine_runtime_version' => $w->createNamedParameter($engineRuntimeVersion),
+			'engine_model' => $w->createNamedParameter($engineModel),
 			'stamp_version' => $w->createNamedParameter($stampVersion),
 			'path' => $w->createNamedParameter($path),
 			'size' => $w->createNamedParameter($size, IQueryBuilder::PARAM_INT),

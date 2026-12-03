@@ -79,7 +79,9 @@ def test_no_text_skip_records_the_engine_that_looked():
     outcome = webhook_server._skip_outcome("/files/stamp.pdf", "no_text_detected", result)
 
     assert outcome["engine"] == "google"
-    assert outcome["engine_version"] == webhook_server._engine_api_version("google")[1]
+    expected = webhook_server._engine_api_version("google")[1]
+    assert outcome["engine_runtime_version"] == (None if expected == "unknown" else expected)
+    assert "engine_version" not in outcome, "the one-release wire alias is gone"
     assert outcome["reason"] == "no_text_detected"
 
 

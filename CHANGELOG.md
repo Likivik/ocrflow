@@ -3,6 +3,20 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.75 — 2026-12-03
+
+### Changed
+
+- **Engine provenance is five separate facts, not one overloaded column.**
+  `engine_version` held a Google SDK version, a Tesseract CLI line, or a
+  MiniMax model name depending on the engine. The ledger and pending-result
+  rows now carry `engine_api`, `engine_runtime_name`, `engine_runtime_version`,
+  and `engine_model`; the old column is copied by migration `001019`, which
+  refuses to finish while any value is uncopied; `001020` then drops it.
+  Reports and job responses keep the `version` / `engine_version` output
+  aliases; app and worker deploy together.
+- **Worker 0.4.3** sends the API, runtime, and model on every write-back path.
+
 ## 0.1.74 — 2026-12-03
 
 ### Fixed

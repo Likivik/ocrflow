@@ -91,6 +91,21 @@ class StatusBlocksTest extends TestCase
 		];
 	}
 
+	public function testTwoModelsOfOneProviderGetDistinctRowKeys(): void
+	{
+		$report = $this->liveReport();
+		$report['read_by_engine'] = [
+			['engine' => 'minimax', 'version' => null, 'model' => 'MiniMax-M3', 'count' => 2],
+			['engine' => 'minimax', 'version' => null, 'model' => 'MiniMax-M2', 'count' => 1],
+		];
+		$report['no_text_by_engine'] = [];
+
+		$rows = $this->controller($report)->index()->getData()['blocks'][2]['rows'];
+
+		$this->assertCount(2, $rows);
+		$this->assertNotSame($rows[0]['key'], $rows[1]['key']);
+	}
+
 	public function testTheSixBlocksComeInPanelOrder(): void
 	{
 		$blocks = $this->controller($this->liveReport())->index()->getData()['blocks'];

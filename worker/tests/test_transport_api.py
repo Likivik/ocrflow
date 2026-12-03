@@ -36,9 +36,23 @@ class _StubQueueClient:
         source: Path,
         claim: str | None = None,
         engine: str | None = None,
-        engine_version: str | None = None,
+        engine_api: str | None = None,
+        engine_runtime_name: str | None = None,
+        engine_runtime_version: str | None = None,
+        engine_model: str | None = None,
     ) -> dict:
-        self.calls.append(("put", job_id, Path(source).read_bytes(), engine, engine_version))
+        self.calls.append(
+            (
+                "put",
+                job_id,
+                Path(source).read_bytes(),
+                engine,
+                engine_api,
+                engine_runtime_name,
+                engine_runtime_version,
+                engine_model,
+            )
+        )
         return {"size": len(Path(source).read_bytes()), "etag": "abc", "file_id": 7}
 
     def result_file(
@@ -48,7 +62,10 @@ class _StubQueueClient:
         name: str | None = None,
         claim: str | None = None,
         engine: str | None = None,
-        engine_version: str | None = None,
+        engine_api: str | None = None,
+        engine_runtime_name: str | None = None,
+        engine_runtime_version: str | None = None,
+        engine_model: str | None = None,
         source_converted: str | None = None,
         source_path: str | None = None,
     ) -> dict:
@@ -59,7 +76,10 @@ class _StubQueueClient:
                 name,
                 Path(source).read_bytes(),
                 engine,
-                engine_version,
+                engine_api,
+                engine_runtime_name,
+                engine_runtime_version,
+                engine_model,
                 source_converted,
                 source_path,
             )
@@ -108,13 +128,24 @@ def test_in_place_result_goes_back_through_the_app(api, tmp_path):
         job_id=7,
         in_place=True,
         engine="google",
-        engine_version="3.15.0",
+        engine_runtime_version="3.15.0",
     )
 
     assert landed == "/likivik/files/a.pdf"
     # The provenance facts ride along so the app settles the produced file
     # in the same request (verdict at birth).
-    assert api.calls == [("put", 7, b"%PDF-1.7\nOCR text layer\n", "google", "3.15.0")]
+    assert api.calls == [
+        (
+            "put",
+            7,
+            b"%PDF-1.7\nOCR text layer\n",
+            "google",
+            None,
+            None,
+            "3.15.0",
+            None,
+        )
+    ]
 
 
 def test_beside_result_uses_the_name_the_app_assigned(api, tmp_path):
@@ -127,15 +158,18 @@ def test_beside_result_uses_the_name_the_app_assigned(api, tmp_path):
         job_id=7,
         in_place=False,
         engine="google",
-        engine_version="3.15.0",
+        engine_runtime_version="3.15.0",
     )
 
     # The app decides the name (collision handling is its job); the worker takes it.
     assert landed == "/likivik/files/scan.pdf"
     assert api.calls[0][0] == "result_file"
     assert api.calls[0][1] == 7
-    assert api.calls[0][4:6] == ("google", "3.15.0"), "the settle facts ride along on this path too"
-    assert api.calls[0][6:] == (None, None), "no conversion was claimed"
+    assert api.calls[0][4:8] == ("google", None, None, "3.15.0"), (
+        "the settle facts ride along on this path too"
+    )
+    assert api.calls[0][8] is None, "no model was supplied"
+    assert api.calls[0][9:] == (None, None), "no conversion was claimed"
 
 
 def test_a_conversion_sends_the_trash_intent_with_the_bytes(api, tmp_path):
@@ -155,13 +189,13 @@ def test_a_conversion_sends_the_trash_intent_with_the_bytes(api, tmp_path):
         job_id=7,
         in_place=False,
         engine="google",
-        engine_version="3.15.0",
+        engine_runtime_version="3.15.0",
         source_converted=True,
     )
 
     assert landed == "/likivik/files/scan.pdf"
-    assert api.calls[0][4:6] == ("google", "3.15.0")
-    assert api.calls[0][6:] == ("1", "/likivik/files/a.png"), (
+    assert api.calls[0][4:8] == ("google", None, None, "3.15.0")
+    assert api.calls[0][9:] == ("1", "/likivik/files/a.png"), (
         "the trash intent and the converted source ride with the bytes"
     )
 

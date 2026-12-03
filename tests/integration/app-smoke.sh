@@ -587,17 +587,17 @@ printf '%%PDF-1.7 produced by ocrflow\n' > /tmp/ocrflow-produced.pdf
 code=$(curl -s -o /tmp/ocrflow-resultfile -w '%{http_code}' -X POST -H 'OCS-APIRequest: true' \
   -H 'Accept: application/json' -H "X-OcrFlow-Secret: ${secret}" -H "X-OcrFlow-Claim: ${token}" \
   --data-binary @/tmp/ocrflow-produced.pdf \
-  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/result-file?name=settled.pdf&engine=google&engine_version=3.15.0")
+  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/result-file?name=settled.pdf&engine=google&engine_api=google.cloud.vision_v1&engine_runtime_name=google-cloud-vision&engine_runtime_version=3.15.0")
 [ "$code" = "200" ] || fail "result-file should be 200, got $code body=$(cat /tmp/ocrflow-resultfile)"
 grep -q '"file_id"' /tmp/ocrflow-resultfile || fail "result-file response has no file_id"
 grep -q '"etag"' /tmp/ocrflow-resultfile || fail "result-file response has no etag"
 settle_reason=$(sql "SELECT reason FROM ${FILES} WHERE path LIKE '%/settled.pdf'")
 [ "$settle_reason" = "skip_ocred_by_ocrflow" ] \
   || fail "the produced file's ledger row should be settled with skip_ocred_by_ocrflow, got '${settle_reason}'"
-settle_engine=$(sql "SELECT engine || ' ' || engine_version FROM ${FILES} WHERE path LIKE '%/settled.pdf'")
-[ "$settle_engine" = "google 3.15.0" ] \
-  || fail "the settle must record the engine facts as written, got '${settle_engine}'"
-ok "write-back settled the produced file (google 3.15.0, skip_ocred_by_ocrflow)"
+settle_engine=$(sql "SELECT engine || '|' || COALESCE(engine_api,'') || '|' || COALESCE(engine_runtime_name,'') || '|' || COALESCE(engine_runtime_version,'') || '|' || COALESCE(engine_model,'') FROM ${FILES} WHERE path LIKE '%/settled.pdf'")
+[ "$settle_engine" = "google|google.cloud.vision_v1|google-cloud-vision|3.15.0|" ] \
+  || fail "the settle must record all provenance facts as written, got '${settle_engine}'"
+ok "write-back settled the produced file (google|google.cloud.vision_v1|google-cloud-vision|3.15.0, skip_ocred_by_ocrflow)"
 
 # -- [real-db] tests 1+8+11: a settled row at the bar survives a purge and a
 # scan; a second scan of the unchanged archive inserts nothing -------------
@@ -635,7 +635,7 @@ book_one
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'OCS-APIRequest: true' \
   -H "X-OcrFlow-Secret: ${secret}" -H "X-OcrFlow-Claim: ${token}" \
   --data-binary @/tmp/ocrflow-produced.pdf \
-  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/result-file?name=below.pdf&engine=google&engine_version=3.9.0")
+  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/result-file?name=below.pdf&engine=google&engine_runtime_version=3.9.0")
 [ "$code" = "200" ] || fail "result-file for below.pdf should be 200, got $code"
 below_row=$(sql "SELECT etag || ' ' || reason FROM ${FILES} WHERE path LIKE '%/below.pdf'")
 sql "DELETE FROM ${JOBS}" >/dev/null
@@ -779,7 +779,7 @@ fid=$(sql "SELECT file_id FROM ${JOBS} WHERE id=${jobid}")
 code=$(curl -s -o /tmp/ocrflow-stash -w '%{http_code}' -X POST -H 'OCS-APIRequest: true' \
   -H 'Accept: application/json' -H "X-OcrFlow-Secret: ${secret}" -H "X-OcrFlow-Claim: ${token}" \
   --data-binary @/tmp/ocrflow-produced.pdf \
-  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/result-file?name=conflict2.pdf&engine=google&engine_version=3.15.0&pages=2")
+  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/result-file?name=conflict2.pdf&engine=google&engine_runtime_version=3.15.0&pages=2")
 [ "$code" = "200" ] || fail "a stashed conflict must still answer 200 (terminal skip), got $code body=$(cat /tmp/ocrflow-stash)"
 grep -q '"stashed":true' /tmp/ocrflow-stash \
   && fail "nothing changed, so nothing should be stashed: $(cat /tmp/ocrflow-stash)"
@@ -835,7 +835,7 @@ code=$(curl -s -o /tmp/ocrflow-inplace-fetch -w '%{http_code}' -H 'OCS-APIReques
 code=$(curl -s -o /tmp/ocrflow-put1 -w '%{http_code}' -X PUT -H 'OCS-APIRequest: true' \
   -H 'Accept: application/json' -H "X-OcrFlow-Secret: ${secret}" -H "X-OcrFlow-Claim: ${token}" \
   --data-binary @/tmp/ocrflow-produced.pdf \
-  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/file?engine=google&engine_version=3.15.0")
+  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/file?engine=google&engine_runtime_version=3.15.0")
 [ "$code" = "200" ] || fail "the first putFile should be 200, got $code body=$(cat /tmp/ocrflow-put1)"
 armed=$(sql "SELECT COALESCE(written_etag,'') FROM ${JOBS} WHERE id=${jobid}")
 [ -n "$armed" ] || fail "a successful putFile did not re-arm written_etag"
@@ -962,7 +962,7 @@ sql "UPDATE ${FILES} SET reason = 'skip_ocred_by_ocrflow', status = 'skipped' WH
 # with an explicit note, never a redo candidate; only a known below-bar
 # engine goes to Decide, and a redo selection never includes the NULL row.
 echo "== outcomes: a pre-provenance stamp is Settled, never Decide"
-sql "INSERT INTO ${FILES} (file_id, path, status, reason, engine, engine_version, etag, updated_at) VALUES (990000001, 'admin/files/stamped-old.pdf', 'skipped', 'stamped_good_by_us', NULL, NULL, 'old-stamp', 1)" >/dev/null
+sql "INSERT INTO ${FILES} (file_id, path, status, reason, engine, engine_runtime_version, etag, updated_at) VALUES (990000001, 'admin/files/stamped-old.pdf', 'skipped', 'stamped_good_by_us', NULL, NULL, 'old-stamp', 1)" >/dev/null
 code=$(curl -s -o /tmp/ocrflow-oldsettled -w '%{http_code}' -u "${ADMIN_USER}:${ADMIN_PASS}" \
   -H 'OCS-APIRequest: true' -H 'Accept: application/json' \
   "$BASE/ocs/v2.php/apps/ocrflow/api/v1/outcomes?verdict=settled")
@@ -999,7 +999,7 @@ ok "pre-provenance stamp: Settled with the note, never in Decide, never retried"
 # directly needs a non-mutating probe: Apply on a stash whose FILE is gone
 # is refused either way, and WHICH refusal comes back says what the web
 # thinks about versioning.
-sql "INSERT INTO oc_ocrflow_pending_results (file_id, etag, artifact_path, engine, engine_version, pages, created_at, status) VALUES (999999999, 'probe', 'probe.pdf', 'google', '3.15.0', 0, 0, 'pending')" >/dev/null
+sql "INSERT INTO oc_ocrflow_pending_results (file_id, etag, artifact_path, engine, engine_runtime_version, pages, created_at, status) VALUES (999999999, 'probe', 'probe.pdf', 'google', '3.15.0', 0, 0, 'pending')" >/dev/null
 probe_id=$(sql "SELECT id FROM oc_ocrflow_pending_results WHERE etag='probe'")
 [ -n "$probe_id" ] || fail "the versioning probe row could not be inserted"
 
@@ -1053,7 +1053,7 @@ occ files:scan admin >/dev/null 2>&1 || fail "files:scan after the out-of-band e
 code=$(curl -s -o /tmp/ocrflow-decide-stash -w '%{http_code}' -X POST -H 'OCS-APIRequest: true' \
   -H 'Accept: application/json' -H "X-OcrFlow-Secret: ${secret}" -H "X-OcrFlow-Claim: ${token}" \
   --data-binary @/tmp/ocrflow-produced.pdf \
-  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/result-file?name=decide.pdf&engine=google&engine_version=3.15.0&pages=2")
+  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/result-file?name=decide.pdf&engine=google&engine_runtime_version=3.15.0&pages=2")
 [ "$code" = "200" ] || fail "the decide stash should answer 200, got $code body=$(cat /tmp/ocrflow-decide-stash)"
 grep -q '"stashed":true' /tmp/ocrflow-decide-stash \
   || fail "the decide result was not stashed: $(cat /tmp/ocrflow-decide-stash)"
@@ -1102,7 +1102,7 @@ curl -s -o /dev/null -u "${ADMIN_USER}:${ADMIN_PASS}" -X PUT --data-binary @/tmp
 code=$(curl -s -o /tmp/ocrflow-discard-stash -w '%{http_code}' -X POST -H 'OCS-APIRequest: true' \
   -H 'Accept: application/json' -H "X-OcrFlow-Secret: ${secret}" -H "X-OcrFlow-Claim: ${token}" \
   --data-binary @/tmp/ocrflow-produced.pdf \
-  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/result-file?name=discard.pdf&engine=google&engine_version=3.15.0&pages=1")
+  "$BASE/ocs/v2.php/apps/ocrflow/api/v1/queue/${jobid}/result-file?name=discard.pdf&engine=google&engine_runtime_version=3.15.0&pages=1")
 [ "$code" = "200" ] || fail "the discard stash should answer 200, got $code body=$(cat /tmp/ocrflow-discard-stash)"
 discard_id=$(sql "SELECT id FROM oc_ocrflow_pending_results WHERE status='pending' ORDER BY id DESC LIMIT 1")
 artifact_name=$(sql "SELECT artifact_path FROM oc_ocrflow_pending_results WHERE id=${discard_id}")

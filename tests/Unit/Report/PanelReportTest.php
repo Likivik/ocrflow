@@ -102,9 +102,22 @@ class PanelReportTest extends TestCase
 		]);
 
 		$this->assertSame([
-			['engine' => 'google', 'version' => '3.16.0', 'count' => 7],
-			['engine' => 'google', 'version' => null, 'count' => 1],
+			['engine' => 'google', 'version' => '3.16.0', 'model' => null, 'count' => 7],
+			['engine' => 'google', 'version' => null, 'model' => null, 'count' => 1],
 		], $report['read_by_engine'], 'a read is a read whether or not a code was recorded, and version not recorded is its own row');
+	}
+
+	public function testTwoModelsOfOneProviderAreTwoRows(): void
+	{
+		$report = $this->report(10, [
+			['reason' => null, 'engine' => 'minimax', 'version' => null, 'model' => 'MiniMax-M3', 'count' => 2],
+			['reason' => null, 'engine' => 'minimax', 'version' => null, 'model' => 'MiniMax-M2', 'count' => 1],
+		]);
+
+		$this->assertSame([
+			['engine' => 'minimax', 'version' => null, 'model' => 'MiniMax-M3', 'count' => 2],
+			['engine' => 'minimax', 'version' => null, 'model' => 'MiniMax-M2', 'count' => 1],
+		], $report['read_by_engine'], 'the model is part of the provenance, not a detail under the provider');
 	}
 
 	public function testNoTextRowsNameTheReaderNotTheVersion(): void
@@ -115,7 +128,7 @@ class PanelReportTest extends TestCase
 		]);
 
 		$this->assertSame([
-			['engine' => 'google', 'version' => null, 'count' => 5],
+			['engine' => 'google', 'version' => null, 'model' => null, 'count' => 5],
 		], $report['no_text_by_engine'], 'two versions of one reader are one row');
 	}
 

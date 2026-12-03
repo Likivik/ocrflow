@@ -179,7 +179,10 @@ def _report(
             # parsed engine and engine_version, and its engine bar decides
             # nothing_to_do vs redo from them.
             engine=outcome.get("engine"),
-            engine_version=outcome.get("engine_version"),
+            engine_api=outcome.get("engine_api"),
+            engine_runtime_name=outcome.get("engine_runtime_name"),
+            engine_runtime_version=outcome.get("engine_runtime_version"),
+            engine_model=outcome.get("engine_model"),
             stamp_version=outcome.get("stamp_version"),
             stage_events=stage_events,
             claim=job.claim_token,
@@ -189,7 +192,10 @@ def _report(
         job.id,
         status="done",
         engine=outcome.get("engine"),
-        engine_version=outcome.get("engine_version"),
+        engine_api=outcome.get("engine_api"),
+        engine_runtime_name=outcome.get("engine_runtime_name"),
+        engine_runtime_version=outcome.get("engine_runtime_version"),
+        engine_model=outcome.get("engine_model"),
         pages=outcome.get("pages"),
         chars=outcome.get("chars"),
         stamp_version=outcome.get("stamp_version"),
