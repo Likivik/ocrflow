@@ -13,7 +13,6 @@ use OCA\OcrFlow\Storage\JobStore;
 use OCA\OcrFlow\Storage\SettlementService;
 use OCA\OcrFlow\Service\UserScope;
 use OCA\OcrFlow\Service\SpendPolicy;
-use OCA\OcrFlow\Service\PdfPageCount;
 use OCA\OcrFlow\Storage\SpendJournal;
 use OCA\OcrFlow\Db\WorkerRegistry;
 use OCP\AppFramework\Http;
@@ -67,9 +66,6 @@ class QueueController extends OCSController
 		// The files_lock door: optional so every existing test keeps working,
 		// null-safe at each call site.
 		private ?Locks $locks = null,
-		// Exact page count before booking. Optional so existing callers and
-		// tests keep working; null falls back to the size estimate.
-		private ?PdfPageCount $pageCount = null,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -607,37 +603,23 @@ class QueueController extends OCSController
 			return new DataResponse(['wait' => 'budget'], Http::STATUS_OK);
 		}
 		$stored = $this->spend->bookingUnits($id, $attempts);
-		if ($stored !== null && $stored !== $pages) {
+		if ($stored === null) {
+			// `reserveForRun()` said yes but there is no active row to point
+			// at. Never invent `booked` from the request: the engine would
+			// run against a number the books do not hold.
+			return new DataResponse([
+				'message' => 'the booking did not persist an active reservation',
+				'reason_code' => 'error_worker_booking_mismatch',
+			], Http::STATUS_CONFLICT);
+		}
+		if ($stored !== $pages) {
 			return new DataResponse([
 				'message' => 'this run is already booked for a different page count',
 				'reason_code' => 'error_worker_booking_mismatch',
 			], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}
 
-		return new DataResponse(['id' => $id, 'booked' => $stored ?? $pages, 'already' => false]);
-	}
-
-	/**
-	 * Book the run against its owner's day. A row whose owner cannot be named
-	 * is booked under `unknown` rather than for free: an unbooked run is a
-	 * spend nobody sees.
-	 */
-	private function bookRun(\OCA\OcrFlow\Db\Job $job): bool
-	{
-		if ($this->spend === null) {
-			return true;
-		}
-		$uid = UserScope::ownerOf($job->getPath()) ?? 'unknown';
-		$pages = $this->pageCount?->forJob($job);
-		if ($pages === null) {
-			$this->logger->info('ocrflow: page count unavailable; using size estimate', [
-				'job_id' => $job->getId(),
-				'size' => $job->getSize(),
-			]);
-		}
-		$estimate = $this->spendPolicy?->estimatePages($job->getSize(), $pages) ?? 1;
-
-		return $this->spend->reserveForRun($uid, $job->getId(), $job->getAttempts(), $estimate);
+		return new DataResponse(['id' => $id, 'booked' => $stored, 'already' => false]);
 	}
 
 	/**

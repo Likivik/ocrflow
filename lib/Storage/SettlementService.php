@@ -103,10 +103,16 @@ class SettlementService
 			return;
 		}
 		if ($status === self::STATUS_SKIPPED) {
-			// A skip is a decision, not a run: no pages were charged. Release
-			// the reservation; `spent/0` would put units in the day's charge
-			// and claim money that never left.
-			$this->spend->releaseForRun($job->getId(), $job->getAttempts());
+			// A skip before the engine is a decision, not a run: no pages were
+			// charged, so release. A skip *after* the engine did run is a real
+			// spend (Vision was billed); settle the booked units instead.
+			// `bookingUnits()` is the only honest witness of which happened.
+			$booked = $this->spend->bookingUnits($job->getId(), $job->getAttempts());
+			if ($booked === null) {
+				$this->spend->releaseForRun($job->getId(), $job->getAttempts());
+				return;
+			}
+			$this->spend->settleForRun($job->getId(), $job->getAttempts(), max(0, $booked));
 			return;
 		}
 		$this->spend->settleForRun($job->getId(), $job->getAttempts(), max(0, $pages));

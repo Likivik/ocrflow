@@ -302,6 +302,15 @@ def init() -> None:
     module in a no-op state (subsequent calls also no-op silently).
     """
     global _INITIALISED, _INITIALISED_FOR
+    # Cheap is part of the contract: callers on the hot path should be able to
+    # ask "is the store ready?" without re-running the DDL. Compare the file
+    # identity so a replaced/deleted database still rebuilds.
+    try:
+        st = db_path().stat()
+        if _INITIALISED and (str(db_path()), st.st_dev, st.st_ino) == _INITIALISED_FOR:
+            return
+    except OSError:
+        pass
     # `database is locked` here is contention, not a broken index: the worker
     # thread and the app can both hit a fresh file at the same moment (and on a
     # busy instance, always). Giving up on the first collision left
@@ -908,8 +917,9 @@ def _utc_day() -> str:
 
 def add_budget_skip(job_id: int) -> None:
     """Remember that this job did not fit today's page budget."""
+    if not _ready():
+        return
     try:
-        init()
         with _connect() as conn:
             conn.execute(
                 "INSERT OR REPLACE INTO budget_skips (day, job_id) VALUES (?, ?)",
@@ -921,8 +931,9 @@ def add_budget_skip(job_id: int) -> None:
 
 def budget_skip_ids(limit: int = 50) -> list[int]:
     """Job ids this worker should not offer again today."""
+    if not _ready():
+        return []
     try:
-        init()
         with _connect() as conn:
             rows = conn.execute(
                 "SELECT job_id FROM budget_skips WHERE day = ? ORDER BY job_id LIMIT ?",
@@ -936,8 +947,9 @@ def budget_skip_ids(limit: int = 50) -> list[int]:
 
 def clear_budget_skips(job_id: int | None = None) -> None:
     """Drop today's skip list, or one job from it after a successful booking."""
+    if not _ready():
+        return
     try:
-        init()
         with _connect() as conn:
             if job_id is None:
                 conn.execute("DELETE FROM budget_skips")

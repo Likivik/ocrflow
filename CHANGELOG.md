@@ -3,6 +3,25 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.73 — 2026-12-03
+
+### Fixed
+
+- **A skip after the engine ran no longer refunds pages that were spent.**
+  Settlement releases the reservation only when no booking exists (a
+  before-engine skip); a skip with a booking settles the booked units.
+- **A 409 from `/book` that names `error_worker_booking_mismatch` is now a
+  booking mismatch on the worker, not a stale claim.** A bare 409 still
+  abandons the claim.
+- **`/book` fails closed when `reserveForRun()` returns success but no active
+  reservation exists**, instead of answering with a page count the books do
+  not hold.
+- **The budget-skip read no longer rebuilds the SQLite schema on every poll.**
+  `init()` is now a no-op for a ready, unchanged store, and the budget helpers
+  use `_ready()` directly. A two-slot worker had logged `schema ready` every
+  five seconds.
+- Removed the unused `PdfPageCount`/`bookRun()` claim-path estimate.
+
 ## 0.1.72 — 2026-12-03
 
 ### Fixed
