@@ -505,6 +505,12 @@ class JobStore
 	 * these bytes" means. Only terminal states are touched — a queued or
 	 * claimed row is somebody else's work in flight.
 	 *
+	 * `attempts` is deliberately not reset. Spend is keyed by
+	 * `(job_id, attempts)`; zeroing it made the next claim reuse a key that
+	 * already had a settled booking, so `/book` answered a mismatch and a
+	 * rescan looked successful while doing nothing. The claim increments the
+	 * counter, so the next run gets a fresh spend key.
+	 *
 	 * @param int[] $ids
 	 * @return array{requeued: int[], refused: int[]}
 	 * @throws Exception
@@ -518,7 +524,6 @@ class JobStore
 			$qb->update(self::JOBS)
 				->set('status', $qb->createNamedParameter(self::STATUS_QUEUED))
 				->set('force', $qb->createNamedParameter(1, IQueryBuilder::PARAM_INT))
-				->set('attempts', $qb->createNamedParameter(0, IQueryBuilder::PARAM_INT))
 				->set('error', $qb->createNamedParameter(null))
 				->set('reason', $qb->createNamedParameter(null))
 				->set('reason_code', $qb->createNamedParameter(null))
