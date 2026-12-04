@@ -119,15 +119,18 @@ class QueueControllerSettleTest extends TestCase
 	public function testPutFileSettlesTheProducedIdentityWithTheEngineFacts(): void
 	{
 		$settles = [];
-		$response = $this->controller(['engine' => 'google', 'engine_version' => '3.15.0'], null, $settles)->putFile(7);
+		$response = $this->controller(['engine' => 'google', 'engine_runtime_version' => '3.15.0'], null, $settles)->putFile(7);
 
 		$this->assertCount(1, $settles, 'the write-back must settle the produced file in the same request');
-		[$fileId, $path, $size, $etag, $engine, $engineVersion] = $settles[0];
+		[$fileId, $path, $size, $etag, $engine, $engineApi, $engineRuntimeName, $engineRuntimeVersion, $engineModel] = $settles[0];
 		$this->assertSame(42, $fileId);
 		$this->assertSame(self::JOB_PATH, $path);
 		$this->assertSame('new-etag', $etag, 'the settle names the PRODUCED etag, not the source one');
 		$this->assertSame('google', $engine);
-		$this->assertSame('3.15.0', $engineVersion);
+		$this->assertSame('3.15.0', $engineRuntimeVersion);
+		$this->assertNull($engineApi);
+		$this->assertNull($engineRuntimeName);
+		$this->assertNull($engineModel);
 		$this->assertSame('new-etag', $response->getData()['etag'], 'the response carries the identity back to the worker');
 	}
 
@@ -138,21 +141,24 @@ class QueueControllerSettleTest extends TestCase
 
 		$this->assertCount(1, $settles);
 		$this->assertSame('google', $settles[0][4], 'no engine fact from the worker means the job\'s engine stamp');
-		$this->assertNull($settles[0][5], 'and an unknown version, which is below any bar');
+		$this->assertNull($settles[0][7], 'and an unknown version, which is below any bar');
 	}
 
 	public function testResultFileSettlesTheProducedFileItself(): void
 	{
 		$settles = [];
-		$response = $this->controller(['name' => 'scan.pdf', 'engine' => 'google', 'engine_version' => '3.15.0'], null, $settles)->resultFile(7);
+		$response = $this->controller(['name' => 'scan.pdf', 'engine' => 'google', 'engine_runtime_version' => '3.15.0'], null, $settles)->resultFile(7);
 
 		$this->assertCount(1, $settles);
-		[$fileId, $path, $size, $etag, $engine, $engineVersion] = $settles[0];
+		[$fileId, $path, $size, $etag, $engine, $engineApi, $engineRuntimeName, $engineRuntimeVersion, $engineModel] = $settles[0];
 		$this->assertSame(99, $fileId, 'the produced file is a NEW file with its own id');
 		$this->assertSame('/likivik/files/Work/scan.pdf', $path);
 		$this->assertSame('produced-etag', $etag);
 		$this->assertSame('google', $engine);
-		$this->assertSame('3.15.0', $engineVersion);
+		$this->assertSame('3.15.0', $engineRuntimeVersion);
+		$this->assertNull($engineApi);
+		$this->assertNull($engineRuntimeName);
+		$this->assertNull($engineModel);
 		$this->assertSame('produced-etag', $response->getData()['etag']);
 	}
 

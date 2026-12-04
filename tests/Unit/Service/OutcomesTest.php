@@ -45,7 +45,7 @@ class OutcomesTest extends TestCase
 			'status' => 'skipped',
 			'reason' => $reason,
 			'engine' => 'google',
-			'engine_version' => '3.15.0',
+			'engine_runtime_version' => '3.15.0',
 			'etag' => 'e' . $fileId,
 			'updated_at' => 1000 + $fileId,
 		], $overrides);
@@ -63,7 +63,7 @@ class OutcomesTest extends TestCase
 			'etag' => 'e' . $fileId,
 			'artifact_path' => 'pending-' . $fileId . '-x.pdf',
 			'engine' => 'google',
-			'engine_version' => '3.15.0',
+			'engine_runtime_version' => '3.15.0',
 			'pages' => 4,
 			'created_at' => 1000 + $fileId,
 			'status' => 'pending',
@@ -88,11 +88,11 @@ class OutcomesTest extends TestCase
 			// settled: nothing_to_do codes
 			$this->ledgerRow(12, 'skip_text_native'),
 			// settled: a done row (no reason)
-			$this->ledgerRow(13, '', ['status' => 'done', 'reason' => null, 'engine' => null, 'engine_version' => null]),
+			$this->ledgerRow(13, '', ['status' => 'done', 'reason' => null, 'engine' => null, 'engine_runtime_version' => null]),
 			// redo: below the bar (3.9.0 < 3.15.0? no: numeric compare, 3.9 < 3.15)
-			$this->ledgerRow(14, 'skip_ocred_by_ocrflow', ['engine_version' => '3.9.0']),
+			$this->ledgerRow(14, 'skip_ocred_by_ocrflow', ['engine_runtime_version' => '3.9.0']),
 			// redo: suspected foreign
-			$this->ledgerRow(15, 'skip_ocred_by_suspected_foreign', ['engine' => null, 'engine_version' => null]),
+			$this->ledgerRow(15, 'skip_ocred_by_suspected_foreign', ['engine' => null, 'engine_runtime_version' => null]),
 			// redo: stashed source change — the pending twin below is the
 			// row that must show, this ledger row must NOT double it
 			$this->ledgerRow(16, 'skip_source_changed_result_saved'),
@@ -346,9 +346,9 @@ class OutcomesTest extends TestCase
 		$store = new StoreOutcomes([]);
 		$store->ledger = [
 			// the legacy spelling, engine NULL as the old rows were written
-			$this->ledgerRow(21, 'stamped_good_by_us', ['engine' => null, 'engine_version' => null]),
+			$this->ledgerRow(21, 'stamped_good_by_us', ['engine' => null, 'engine_runtime_version' => null]),
 			// the current spelling, engine an empty string (same absence)
-			$this->ledgerRow(22, 'skip_ocred_by_ocrflow', ['engine' => '', 'engine_version' => null]),
+			$this->ledgerRow(22, 'skip_ocred_by_ocrflow', ['engine' => '', 'engine_runtime_version' => null]),
 		];
 
 		$redoPaths = array_column($store->list('redo', 100)['rows'], 'path');
@@ -389,8 +389,8 @@ class OutcomesTest extends TestCase
 	{
 		$store = new StoreOutcomes([]);
 		$store->ledger = [
-			$this->ledgerRow(31, 'skip_ocred_by_ocrflow', ['engine' => 'google', 'engine_version' => null]),
-			$this->ledgerRow(32, 'skip_ocred_by_ocrflow', ['engine' => 'google', 'engine_version' => '']),
+			$this->ledgerRow(31, 'skip_ocred_by_ocrflow', ['engine' => 'google', 'engine_runtime_version' => null]),
+			$this->ledgerRow(32, 'skip_ocred_by_ocrflow', ['engine' => 'google', 'engine_runtime_version' => '']),
 		];
 
 		$redoPaths = array_column($store->list('redo', 100)['rows'], 'path');
@@ -416,8 +416,8 @@ class OutcomesTest extends TestCase
 	{
 		$store = new StoreOutcomes([]);
 		$store->ledger = [
-			$this->ledgerRow(31, 'skip_ocred_by_ocrflow', ['engine_version' => '3.9.0']),
-			$this->ledgerRow(32, 'skip_ocred_by_ocrflow', ['engine_version' => '3.15.0']),
+			$this->ledgerRow(31, 'skip_ocred_by_ocrflow', ['engine_runtime_version' => '3.9.0']),
+			$this->ledgerRow(32, 'skip_ocred_by_ocrflow', ['engine_runtime_version' => '3.15.0']),
 		];
 
 		$redoPaths = array_column($store->list('redo', 100)['rows'], 'path');

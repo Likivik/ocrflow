@@ -267,7 +267,7 @@ class QueueSettledEnqueueTest extends TestCase
 			'status' => 'skipped',
 			'reason' => 'skip_ocred_by_ocrflow',
 			'engine' => $engine,
-			'engine_version' => $engineVersion,
+			'engine_runtime_version' => $engineVersion,
 			'stamp_version' => '2',
 			'size' => 123,
 			'etag' => $etag,
@@ -320,7 +320,7 @@ class QueueSettledEnqueueTest extends TestCase
 		$this->assertSame([], $this->jobs);
 		$this->assertSame('skip_ocred_by_ocrflow', $this->files[0]['reason'], 'the verdict must not be frozen into the row');
 		$this->assertSame('e1', $this->files[0]['etag']);
-		$this->assertSame('3.15.0', $this->files[0]['engine_version'], 'the facts stay exactly as observed at write time');
+		$this->assertSame('3.15.0', $this->files[0]['engine_runtime_version'], 'the facts stay exactly as observed at write time');
 	}
 
 	public function testASettledRowFromTheLegacySpellingIsAlsoRefused(): void
@@ -333,7 +333,7 @@ class QueueSettledEnqueueTest extends TestCase
 			'status' => 'skipped',
 			'reason' => 'stamped_good_by_us',
 			'engine' => 'google',
-			'engine_version' => '3.15.0',
+			'engine_runtime_version' => '3.15.0',
 			'stamp_version' => null,
 			'size' => 123,
 			'etag' => 'e1',
@@ -358,13 +358,13 @@ class QueueSettledEnqueueTest extends TestCase
 
 	public function testSettleProducedWritesFactsOnly(): void
 	{
-		$this->settlementService($this->db())->settleProduced(7, '/alice/files/scan.pdf', 123, 'e9', 'google', '3.15.0');
+		$this->settlementService($this->db())->settleProduced(7, '/alice/files/scan.pdf', 123, 'e9', 'google', null, null, '3.15.0', null);
 
 		$this->assertCount(1, $this->files);
 		$this->assertSame('skipped', $this->files[0]['status']);
 		$this->assertSame('skip_ocred_by_ocrflow', $this->files[0]['reason']);
 		$this->assertSame('google', $this->files[0]['engine']);
-		$this->assertSame('3.15.0', $this->files[0]['engine_version']);
+		$this->assertSame('3.15.0', $this->files[0]['engine_runtime_version']);
 		$this->assertSame('e9', $this->files[0]['etag']);
 	}
 }

@@ -416,6 +416,7 @@ def _webdav_download(nc_path: str, dest: Path) -> None:
 # file as its owner. Both transports stay implemented until the API path has run
 # in production — see the plan's Phase 6 gate — and `NC_OCR_TRANSPORT` picks one.
 TRANSPORT = env_str("NC_OCR_TRANSPORT", "dav").strip().lower()
+MINIMAX_MODEL = env_str("NC_OCR_MINIMAX_MODEL", "MiniMax-M3")
 
 _api_client_singleton: QueueClient | None = None
 
@@ -448,6 +449,46 @@ def _transport_download(
     _webdav_download(nc_path, dest)
 
 
+def _engine_provenance(engine: str | None) -> dict[str, str | None]:
+    """The five provenance facts, with per-engine semantics made explicit."""
+    name = (engine or "").lower()
+    if name == "google":
+        _api, version = _engine_api_version(name)
+        return {
+            "engine": "google",
+            "engine_api": "google.cloud.vision_v1",
+            "engine_runtime_name": "google-cloud-vision",
+            "engine_runtime_version": None if version == "unknown" else version,
+            "engine_model": None,
+        }
+    if name == "tesseract":
+        _api, version = _engine_api_version(name)
+        if version and version.lower().startswith("tesseract "):
+            version = version.split(None, 1)[1]
+        return {
+            "engine": "tesseract",
+            "engine_api": None,
+            "engine_runtime_name": "tesseract",
+            "engine_runtime_version": None if version == "unknown" else version,
+            "engine_model": None,
+        }
+    if name == "minimax":
+        return {
+            "engine": "minimax",
+            "engine_api": "minimax-chat-completions",
+            "engine_runtime_name": None,
+            "engine_runtime_version": None,
+            "engine_model": MINIMAX_MODEL,
+        }
+    return {
+        "engine": engine or None,
+        "engine_api": None,
+        "engine_runtime_name": None,
+        "engine_runtime_version": None,
+        "engine_model": None,
+    }
+
+
 def _transport_upload(
     nc_path: str,
     src: Path,
@@ -455,32 +496,45 @@ def _transport_upload(
     in_place: bool = True,
     claim: str | None = None,
     engine: str | None = None,
-    engine_version: str | None = None,
+    engine_api: str | None = None,
+    engine_runtime_name: str | None = None,
+    engine_runtime_version: str | None = None,
+    engine_model: str | None = None,
     source_converted: bool = False,
 ) -> str:
     """Store the result. Returns the path it landed on (the API decides names).
 
-    ``engine``/``engine_version`` ride along on the API transport so the app
-    settles the produced file in the same request (verdict at birth).
-    ``source_converted`` (image→PDF) asks the app to trash the source in the
-    same request, right after the produced file lands — the app's trash move
-    no longer waits for the separate ``result`` call.
+    Provenance rides along on the API transport so the app settles the produced
+    file in the same request (verdict at birth). ``source_converted``
+    (image→PDF) asks the app to trash the source in the same request.
     """
     if TRANSPORT == "api":
         if job_id is None:
             raise RuntimeError("NC_OCR_TRANSPORT=api needs a job id to store bytes")
         client = _api_client()
+        facts = {
+            "engine_api": engine_api,
+            "engine_runtime_name": engine_runtime_name,
+            "engine_runtime_version": engine_runtime_version,
+            "engine_model": engine_model,
+        }
         if in_place:
-            client.put_file(job_id, src, claim=claim, engine=engine, engine_version=engine_version)
+            client.put_file(
+                job_id,
+                src,
+                claim=claim,
+                engine=engine,
+                **facts,
+            )
             return nc_path
         stored = client.result_file(
             job_id,
             src,
             claim=claim,
             engine=engine,
-            engine_version=engine_version,
             source_converted="1" if source_converted else None,
             source_path=nc_path if source_converted else None,
+            **facts,
         )
         return str(stored.get("path") or nc_path)
     # In place, DAV keeps the temp-PUT + atomic MOVE dance: a plain PUT that
@@ -538,7 +592,7 @@ def _engine_api_version(engine: str) -> tuple[str, str]:
             pass
         return api, ver
     if engine == "minimax":
-        return "minimax-chat-completions", "MiniMax-M3"
+        return "minimax-chat-completions", MINIMAX_MODEL
     # 'auto' or unknown: stamp whatever engine actually ran via the
     # caller passing it in; this branch shouldn't normally fire.
     return "unknown", "unknown"
@@ -1884,6 +1938,7 @@ def _process_file(
             # receives the intent in the result payload and calls the
             # filesystem API, which is what the trashbin hooks catch.
             with StageTimer("deliver"):
+                facts = _engine_provenance(result.engine_used)
                 pdf_nc_path = _transport_upload(
                     pdf_nc_path,
                     Path(result.output_pdf),
@@ -1891,7 +1946,10 @@ def _process_file(
                     in_place=False,
                     claim=claim_token,
                     engine=result.engine_used,
-                    engine_version=_engine_api_version(result.engine_used)[1],
+                    engine_api=facts["engine_api"],
+                    engine_runtime_name=facts["engine_runtime_name"],
+                    engine_runtime_version=facts["engine_runtime_version"],
+                    engine_model=facts["engine_model"],
                     # The app trashes the source image in this same request,
                     # right after the PDF lands and under its write-time
                     # guard — unless the operator asked to keep originals.
@@ -2027,6 +2085,7 @@ def _process_file(
             # with no way to recover. We PUT to a sibling temp path
             # and then MOVE it atomically onto the target.
             with StageTimer("deliver"):
+                facts = _engine_provenance(result.engine_used)
                 _transport_upload(
                     nc_path,
                     Path(result.output_pdf),
@@ -2034,7 +2093,10 @@ def _process_file(
                     in_place=True,
                     claim=claim_token,
                     engine=result.engine_used,
-                    engine_version=_engine_api_version(result.engine_used)[1],
+                    engine_api=facts["engine_api"],
+                    engine_runtime_name=facts["engine_runtime_name"],
+                    engine_runtime_version=facts["engine_runtime_version"],
+                    engine_model=facts["engine_model"],
                 )
 
             return {
@@ -2364,17 +2426,14 @@ def _engine_slot(engine: str | None):
     return _ENGINE_SLOTS.get(key, _DEFAULT_SLOT)
 
 
-def _engine_facts(result) -> dict[str, str]:
+def _engine_facts(result) -> dict[str, str | None]:
     """The provenance every engine outcome must carry.
 
-    One place computes the pair. Call sites spread the dict into their
+    One place computes the facts. Call sites spread the dict into their
     outcome, so a skip cannot silently drop what the engine already knew.
     """
-    engine = result.engine_used
-    return {
-        "engine": engine,
-        "engine_version": _engine_api_version(engine)[1],
-    }
+    facts = _engine_provenance(result.engine_used)
+    return facts
 
 
 def _skip_outcome(nc_path: str, reason: str, result=None) -> dict[str, object]:

@@ -100,7 +100,7 @@ class PanelReport
 			$settledFiles += $group['count'];
 			$byCode[$code] = ($byCode[$code] ?? 0) + $group['count'];
 
-			$engineKey = ($group['engine'] ?? '') . '|' . ($group['version'] ?? '');
+			$engineKey = ($group['engine'] ?? '') . '|' . ($group['version'] ?? '') . '|' . ($group['model'] ?? '');
 			if ($code === '' || $code === 'skip_ocred_by_ocrflow') {
 				$read[$engineKey] = ($read[$engineKey] ?? 0) + $group['count'];
 			}
@@ -167,7 +167,7 @@ class PanelReport
 	 * are identical.
 	 *
 	 * @param list<int> $liveIds
-	 * @return list<array{reason: ?string, engine: ?string, version: ?string, count: int}>
+	 * @return list<array{reason: ?string, engine: ?string, version: ?string, model: ?string, count: int}>
 	 */
 	private function settledGroups(string $uid, array $liveIds): array
 	{
@@ -176,7 +176,7 @@ class PanelReport
 
 		foreach ($chunks as $chunk) {
 			$qb = $this->db->getQueryBuilder();
-			$qb->select('l.reason', 'l.engine', 'l.engine_version')
+			$qb->select('l.reason', 'l.engine', 'l.engine_runtime_version', 'l.engine_model')
 				->selectAlias($qb->func()->count('*'), 'n')
 				->from(self::FILES, 'l')
 				->innerJoin('l', 'filecache', 'f', $qb->expr()->eq('f.fileid', 'l.file_id'));
@@ -185,14 +185,15 @@ class PanelReport
 			if ($chunk !== []) {
 				$qb->andWhere($qb->expr()->notIn('l.file_id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
 			}
-			$qb->groupBy('l.reason', 'l.engine', 'l.engine_version');
+			$qb->groupBy('l.reason', 'l.engine', 'l.engine_runtime_version', 'l.engine_model');
 
 			foreach ($qb->executeQuery()->fetchAll() as $row) {
-				$key = ($row['reason'] ?? '') . "\x1f" . ($row['engine'] ?? '') . "\x1f" . ($row['engine_version'] ?? '');
+				$key = ($row['reason'] ?? '') . "\x1f" . ($row['engine'] ?? '') . "\x1f" . ($row['engine_runtime_version'] ?? '') . "\x1f" . ($row['engine_model'] ?? '');
 				$groups[$key] ??= [
 					'reason' => $row['reason'] === null ? null : (string) $row['reason'],
 					'engine' => $row['engine'] === null ? null : (string) $row['engine'],
-					'version' => $row['engine_version'] === null ? null : (string) $row['engine_version'],
+					'version' => $row['engine_runtime_version'] === null ? null : (string) $row['engine_runtime_version'],
+					'model' => $row['engine_model'] === null ? null : (string) $row['engine_model'],
 					'count' => 0,
 				];
 				$groups[$key]['count'] += (int) $row['n'];
@@ -203,17 +204,18 @@ class PanelReport
 	}
 
 	/**
-	 * @param array<string, int> $counts key: engine|version
-	 * @return list<array{engine: ?string, version: ?string, count: int}>
+	 * @param array<string, int> $counts key: engine|version|model
+	 * @return list<array{engine: ?string, version: ?string, model: ?string, count: int}>
 	 */
 	private static function engineSplit(array $counts): array
 	{
 		$out = [];
 		foreach ($counts as $key => $count) {
-			[$engine, $version] = explode('|', $key, 2);
+			[$engine, $version, $model] = array_pad(explode('|', $key, 3), 3, '');
 			$out[] = [
 				'engine' => $engine === '' ? null : $engine,
 				'version' => $version === '' ? null : $version,
+				'model' => $model === '' ? null : $model,
 				'count' => $count,
 			];
 		}
@@ -222,7 +224,8 @@ class PanelReport
 			// difference that shows up on one database and not another.
 			return ($b['count'] <=> $a['count'])
 				?: ((string) ($a['engine'] ?? '') <=> (string) ($b['engine'] ?? ''))
-				?: ((string) ($a['version'] ?? '') <=> (string) ($b['version'] ?? ''));
+				?: ((string) ($a['version'] ?? '') <=> (string) ($b['version'] ?? ''))
+				?: ((string) ($a['model'] ?? '') <=> (string) ($b['model'] ?? ''));
 		});
 		return $out;
 	}

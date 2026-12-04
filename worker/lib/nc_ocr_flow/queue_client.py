@@ -40,18 +40,29 @@ WORKER_ID_HEADER = "X-OcrFlow-Worker-Id"
 API_PATH = "/ocs/v2.php/apps/ocrflow/api/v1"
 
 
-def _fact_params(engine: str | None, engine_version: str | None) -> dict[str, str]:
+def _fact_params(
+    engine: str | None,
+    engine_api: str | None = None,
+    engine_runtime_name: str | None = None,
+    engine_runtime_version: str | None = None,
+    engine_model: str | None = None,
+) -> dict[str, str]:
     """Query params carrying the provenance facts of a write-back.
 
     The app settles the produced file with exactly these in the same request
-    (verdict at birth). Absent facts are simply omitted — an older worker sends
-    nothing and the app falls back to the job's engine stamp.
+    (verdict at birth). Absent facts are simply omitted.
     """
     params: dict[str, str] = {}
     if engine:
         params["engine"] = engine
-    if engine_version:
-        params["engine_version"] = engine_version
+    if engine_api:
+        params["engine_api"] = engine_api
+    if engine_runtime_name:
+        params["engine_runtime_name"] = engine_runtime_name
+    if engine_runtime_version:
+        params["engine_runtime_version"] = engine_runtime_version
+    if engine_model:
+        params["engine_model"] = engine_model
     return params
 
 
@@ -578,20 +589,28 @@ class QueueClient:
         source: Path,
         claim: str | None = None,
         engine: str | None = None,
-        engine_version: str | None = None,
+        engine_api: str | None = None,
+        engine_runtime_name: str | None = None,
+        engine_runtime_version: str | None = None,
+        engine_model: str | None = None,
     ) -> dict[str, Any]:
         """Send the processed file back; the app stores it as the owner.
 
         The counterpart to :meth:`fetch_file`, and the reason the worker can hold
         no filesystem credentials at all — it never writes to Nextcloud direct.
 
-        ``engine``/``engine_version`` are the provenance facts the app settles
-        the produced file with in the same request; absent (an older worker)
-        they fall back to the job's engine stamp and an unknown version.
+        ``engine`` and the four runtime facts are what the app settles the
+        produced file with in the same request; absent facts are omitted.
         """
         if not source.is_file():
             raise QueueProtocolError(f"result file {source} does not exist")
-        params = _fact_params(engine, engine_version)
+        params = _fact_params(
+            engine,
+            engine_api,
+            engine_runtime_name,
+            engine_runtime_version,
+            engine_model,
+        )
         with open(source, "rb") as handle:
             response = self.session.put(
                 f"{self.base_url}{API_PATH}/queue/{job_id}/file",
@@ -625,7 +644,10 @@ class QueueClient:
         name: str | None = None,
         claim: str | None = None,
         engine: str | None = None,
-        engine_version: str | None = None,
+        engine_api: str | None = None,
+        engine_runtime_name: str | None = None,
+        engine_runtime_version: str | None = None,
+        engine_model: str | None = None,
         source_converted: str | None = None,
         source_path: str | None = None,
     ) -> dict[str, Any]:
@@ -635,8 +657,8 @@ class QueueClient:
         the job and applies its own collision rule. That asymmetry is deliberate:
         a caller holding only a shared secret must not be able to name a path.
 
-        ``engine``/``engine_version`` are the provenance facts the app settles
-        the produced file with in the same request. ``source_converted``/
+        ``engine`` and the four runtime facts are what the app settles the
+        produced file with in the same request. ``source_converted``/
         ``source_path`` move the image→PDF trash intent onto this request too:
         the app trashes the source right after it has written the produced
         file, under its write-time guard — not in the later ``result`` call.
@@ -644,7 +666,15 @@ class QueueClient:
         if not source.is_file():
             raise QueueProtocolError(f"result file {source} does not exist")
         params = {} if name is None else {"name": name}
-        params.update(_fact_params(engine, engine_version))
+        params.update(
+            _fact_params(
+                engine,
+                engine_api,
+                engine_runtime_name,
+                engine_runtime_version,
+                engine_model,
+            )
+        )
         if source_converted:
             params["source_converted"] = source_converted
             if source_path:

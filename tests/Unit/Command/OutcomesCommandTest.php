@@ -33,11 +33,11 @@ class OutcomesCommandTest extends TestCase
 			['id' => 1, 'path' => 'a/nf.pdf', 'reason_code' => 'error_file_broken', 'reason' => 'error_file_broken', 'error' => 'x', 'attempts' => 3, 'finished_at' => 300],
 		]);
 		$store->ledger = [
-			['id' => 14, 'file_id' => 14, 'path' => 'a/below.pdf', 'status' => 'skipped', 'reason' => 'skip_ocred_by_ocrflow', 'engine' => 'google', 'engine_version' => '3.9.0', 'etag' => 'e14', 'updated_at' => 1014],
-			['id' => 16, 'file_id' => 16, 'path' => 'a/conflict.pdf', 'status' => 'skipped', 'reason' => 'skip_source_changed_result_saved', 'engine' => 'google', 'engine_version' => '3.15.0', 'etag' => 'e16', 'updated_at' => 1016],
+			['id' => 14, 'file_id' => 14, 'path' => 'a/below.pdf', 'status' => 'skipped', 'reason' => 'skip_ocred_by_ocrflow', 'engine' => 'google', 'engine_runtime_version' => '3.9.0', 'etag' => 'e14', 'updated_at' => 1014],
+			['id' => 16, 'file_id' => 16, 'path' => 'a/conflict.pdf', 'status' => 'skipped', 'reason' => 'skip_source_changed_result_saved', 'engine' => 'google', 'engine_runtime_version' => '3.15.0', 'etag' => 'e16', 'updated_at' => 1016],
 		];
 		$store->pending = [
-			['id' => 16, 'file_id' => 16, 'etag' => 'e16', 'artifact_path' => 'pending-16-x.pdf', 'engine' => 'google', 'engine_version' => '3.15.0', 'pages' => 2, 'created_at' => 1016, 'status' => 'pending'],
+			['id' => 16, 'file_id' => 16, 'etag' => 'e16', 'artifact_path' => 'pending-16-x.pdf', 'engine' => 'google', 'engine_runtime_version' => '3.15.0', 'pages' => 2, 'created_at' => 1016, 'status' => 'pending'],
 		];
 		return $store;
 	}

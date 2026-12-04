@@ -209,7 +209,10 @@ class SettlementService
 		?int $size,
 		?string $etag,
 		?string $engine,
-		?string $engineVersion,
+		?string $engineApi,
+		?string $engineRuntimeName,
+		?string $engineRuntimeVersion,
+		?string $engineModel,
 		?string $sha256 = null,
 		?int $mtime = null,
 	): void {
@@ -224,7 +227,10 @@ class SettlementService
 			self::STATUS_SKIPPED,
 			'skip_ocred_by_ocrflow',
 			$engine,
-			$engineVersion,
+			$engineApi,
+			$engineRuntimeName,
+			$engineRuntimeVersion,
+			$engineModel,
 			null,
 			settledSha256: $sha256,
 			// NOT under our lock's etag churn: this row describes a file the run
@@ -262,7 +268,7 @@ class SettlementService
 		// bytes — the verdict must survive so the next scan does not have to
 		// rediscover it (and so the block stays explainable).
 		if ($fileId !== null) {
-			$this->ledger->writeLedger($fileId, $path, $size, $etag, self::STATUS_SKIPPED, 'error_source_file_zero_bytes', null, null, null);
+			$this->ledger->writeLedger($fileId, $path, $size, $etag, self::STATUS_SKIPPED, 'error_source_file_zero_bytes', null, null, null, null, null, null);
 		}
 
 		$existing = $fileId === null ? $this->jobs->findByPath($path) : $this->jobs->jobForVersion($fileId, $etag);
@@ -310,7 +316,7 @@ class SettlementService
 
 	private function recordQueuedTwiceNow(string $path, int $fileId, ?int $size, ?string $etag): void
 	{
-		$this->ledger->writeLedger($fileId, $path, $size, $etag, self::STATUS_ERROR, 'error_queued_twice_for_same_bytes', null, null, null);
+		$this->ledger->writeLedger($fileId, $path, $size, $etag, self::STATUS_ERROR, 'error_queued_twice_for_same_bytes', null, null, null, null, null, null);
 
 		$qb = $this->db->getQueryBuilder();
 		$qb->insert(self::JOBS)
