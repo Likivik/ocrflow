@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\OcrFlow\Command;
 
 use OCA\OcrFlow\Report\PanelReport;
+use OCA\OcrFlow\Service\OutcomeCatalog;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 use Symfony\Component\Console\Command\Command;
@@ -150,7 +151,7 @@ class ReportCheck extends Command
 		foreach (array_chunk($fileIds, self::IN_CHUNK) as $chunk) {
 			$placeholders = implode(',', array_fill(0, count($chunk), '?'));
 			$found = $this->db->executeQuery(
-				'SELECT file_id, reason, engine, engine_runtime_version, engine_model FROM oc_ocrflow_files WHERE file_id IN (' . $placeholders . ')',
+				'SELECT file_id, reason, engine, engine_api, engine_runtime_name, engine_runtime_version, engine_model FROM oc_ocrflow_files WHERE file_id IN (' . $placeholders . ')',
 				$chunk,
 				array_fill(0, count($chunk), IQueryBuilder::PARAM_INT),
 			)->fetchAll();
@@ -192,12 +193,19 @@ class ReportCheck extends Command
 			}
 			$settled++;
 			$byCode[$code] = ($byCode[$code] ?? 0) + 1;
-			$engineKey = ($row['engine'] ?? '') . '|' . ($row['engine_runtime_version'] ?? '') . '|' . ($row['engine_model'] ?? '');
+			$engineKey = OutcomeCatalog::provenanceKey(
+				$row['engine'] === null ? null : (string) $row['engine'],
+				$row['engine_api'] === null ? null : (string) $row['engine_api'],
+				$row['engine_runtime_name'] === null ? null : (string) $row['engine_runtime_name'],
+				$row['engine_runtime_version'] === null ? null : (string) $row['engine_runtime_version'],
+				$row['engine_model'] === null ? null : (string) $row['engine_model'],
+			);
 			if ($code === '' || $code === 'skip_ocred_by_ocrflow') {
 				$read[$engineKey] = ($read[$engineKey] ?? 0) + 1;
 			}
 			if ($code === 'skip_ocred_by_ocrflow_found_nothing') {
-				$noText[($row['engine'] ?? '') . '|'] = ($noText[($row['engine'] ?? '') . '|'] ?? 0) + 1;
+				$noTextKey = OutcomeCatalog::provenanceKey($row['engine'] === null ? null : (string) $row['engine'], null, null, null, null);
+				$noText[$noTextKey] = ($noText[$noTextKey] ?? 0) + 1;
 			}
 		}
 		foreach ($live as $fileId => $status) {
@@ -231,17 +239,19 @@ class ReportCheck extends Command
 
 	/**
 	 * @param array<string, int> $counts
-	 * @return list<array{engine: ?string, version: ?string, model: ?string, count: int}>
+	 * @return list<array{engine: ?string, engine_api: ?string, engine_runtime_name: ?string, engine_runtime_version: ?string, engine_model: ?string, count: int}>
 	 */
 	private function legacyEngineSplit(array $counts): array
 	{
 		$out = [];
 		foreach ($counts as $key => $count) {
-			[$engine, $version, $model] = array_pad(explode('|', $key, 3), 3, '');
+			[$engine, $api, $runtimeName, $version, $model] = array_pad(explode("\x1f", $key, 5), 5, '');
 			$out[] = [
 				'engine' => $engine === '' ? null : $engine,
-				'version' => $version === '' ? null : $version,
-				'model' => $model === '' ? null : $model,
+				'engine_api' => $api === '' ? null : $api,
+				'engine_runtime_name' => $runtimeName === '' ? null : $runtimeName,
+				'engine_runtime_version' => $version === '' ? null : $version,
+				'engine_model' => $model === '' ? null : $model,
 				'count' => $count,
 			];
 		}
@@ -250,8 +260,10 @@ class ReportCheck extends Command
 			// difference that shows up on one database and not another.
 			return ($b['count'] <=> $a['count'])
 				?: ((string) ($a['engine'] ?? '') <=> (string) ($b['engine'] ?? ''))
-				?: ((string) ($a['version'] ?? '') <=> (string) ($b['version'] ?? ''))
-				?: ((string) ($a['model'] ?? '') <=> (string) ($b['model'] ?? ''));
+				?: ((string) ($a['engine_api'] ?? '') <=> (string) ($b['engine_api'] ?? ''))
+				?: ((string) ($a['engine_runtime_name'] ?? '') <=> (string) ($b['engine_runtime_name'] ?? ''))
+				?: ((string) ($a['engine_runtime_version'] ?? '') <=> (string) ($b['engine_runtime_version'] ?? ''))
+				?: ((string) ($a['engine_model'] ?? '') <=> (string) ($b['engine_model'] ?? ''));
 		});
 		return $out;
 	}

@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
 class PanelReportTest extends TestCase
 {
 	/**
-	 * @param list<array{reason: ?string, engine: ?string, version: ?string, count: int}> $settled
+	 * @param list<array{reason: ?string, engine: ?string, engine_api?: ?string, engine_runtime_name?: ?string, engine_runtime_version?: ?string, engine_model?: ?string, count: int}> $settled
 	 * @return array<string, mixed>
 	 */
 	private function report(int $total, array $settled, int $queued = 0, int $claimed = 0, int $empty = 0, int $unreadable = 0): array
@@ -32,8 +32,8 @@ class PanelReportTest extends TestCase
 	public function testAGhostIsNotSettled(): void
 	{
 		$report = $this->report(10, [
-			['reason' => PanelReport::GHOST_REASON, 'engine' => null, 'version' => null, 'count' => 2],
-			['reason' => null, 'engine' => 'google', 'version' => '3.16.0', 'count' => 5],
+			['reason' => PanelReport::GHOST_REASON, 'engine' => null, 'engine_runtime_version' => null, 'count' => 2],
+			['reason' => null, 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'count' => 5],
 		]);
 
 		$this->assertSame(5, $report['never_processed'], 'the two ghosts are unprocessed, not read');
@@ -44,7 +44,7 @@ class PanelReportTest extends TestCase
 	{
 		$report = $this->report(
 			10,
-			[['reason' => null, 'engine' => 'google', 'version' => '3.16.0', 'count' => 3]],
+			[['reason' => null, 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'count' => 3]],
 			queued: 2,
 			claimed: 1,
 		);
@@ -59,7 +59,7 @@ class PanelReportTest extends TestCase
 		// disk admits. A negative count in the panel is worse than a zero.
 		$report = $this->report(
 			2,
-			[['reason' => null, 'engine' => 'google', 'version' => '3.16.0', 'count' => 3]],
+			[['reason' => null, 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'count' => 3]],
 			claimed: 1,
 		);
 
@@ -71,9 +71,9 @@ class PanelReportTest extends TestCase
 		$report = $this->report(
 			100,
 			[
-				['reason' => null, 'engine' => 'google', 'version' => '3.16.0', 'count' => 40],
-				['reason' => 'skip_born_digital', 'engine' => null, 'version' => null, 'count' => 30],
-				['reason' => 'error_worker_format_unreadable', 'engine' => null, 'version' => null, 'count' => 5],
+				['reason' => null, 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'count' => 40],
+				['reason' => 'skip_born_digital', 'engine' => null, 'engine_runtime_version' => null, 'count' => 30],
+				['reason' => 'error_worker_format_unreadable', 'engine' => null, 'engine_runtime_version' => null, 'count' => 5],
 			],
 			queued: 7,
 			claimed: 3,
@@ -96,39 +96,93 @@ class PanelReportTest extends TestCase
 	public function testReadRowsAreSplitByEngineAndVersionLargestFirst(): void
 	{
 		$report = $this->report(10, [
-			['reason' => null, 'engine' => 'google', 'version' => '3.16.0', 'count' => 2],
-			['reason' => 'skip_ocred_by_ocrflow', 'engine' => 'google', 'version' => '3.16.0', 'count' => 5],
-			['reason' => 'skip_ocred_by_ocrflow', 'engine' => 'google', 'version' => null, 'count' => 1],
+			['reason' => null, 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'count' => 2],
+			['reason' => 'skip_ocred_by_ocrflow', 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'count' => 5],
+			['reason' => 'skip_ocred_by_ocrflow', 'engine' => 'google', 'engine_runtime_version' => null, 'count' => 1],
 		]);
 
 		$this->assertSame([
-			['engine' => 'google', 'version' => '3.16.0', 'model' => null, 'count' => 7],
-			['engine' => 'google', 'version' => null, 'model' => null, 'count' => 1],
+			['engine' => 'google', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 7],
+			['engine' => 'google', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => null, 'engine_model' => null, 'count' => 1],
 		], $report['read_by_engine'], 'a read is a read whether or not a code was recorded, and version not recorded is its own row');
+	}
+
+	public function testReadRowsCarryAllFiveFacts(): void
+	{
+		$report = $this->report(10, [[
+			'reason' => null,
+			'engine' => 'google',
+			'engine_api' => 'google.cloud.vision_v1',
+			'engine_runtime_name' => 'google-cloud-vision',
+			'engine_runtime_version' => '3.16.0',
+			'engine_model' => null,
+			'count' => 4,
+		]]);
+
+		$this->assertSame([[
+			'engine' => 'google',
+			'engine_api' => 'google.cloud.vision_v1',
+			'engine_runtime_name' => 'google-cloud-vision',
+			'engine_runtime_version' => '3.16.0',
+			'engine_model' => null,
+			'count' => 4,
+		]], $report['read_by_engine']);
+	}
+
+	public function testTwoApisOfOneProviderAreTwoRows(): void
+	{
+		$report = $this->report(10, [
+			['reason' => null, 'engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 2],
+			['reason' => null, 'engine' => 'google', 'engine_api' => 'google.cloud.vision_v2', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 1],
+		]);
+
+		$this->assertSame([
+			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 2],
+			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v2', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 1],
+		], $report['read_by_engine'], 'the API is part of the provenance, not a detail under the provider');
+	}
+
+	public function testMissingFactsStayNull(): void
+	{
+		$report = $this->report(10, [[
+			'reason' => null,
+			'engine' => 'google',
+			'engine_runtime_version' => '3.16.0',
+			'count' => 1,
+		]]);
+
+		$this->assertSame([[
+			'engine' => 'google',
+			'engine_api' => null,
+			'engine_runtime_name' => null,
+			'engine_runtime_version' => '3.16.0',
+			'engine_model' => null,
+			'count' => 1,
+		]], $report['read_by_engine']);
 	}
 
 	public function testTwoModelsOfOneProviderAreTwoRows(): void
 	{
 		$report = $this->report(10, [
-			['reason' => null, 'engine' => 'minimax', 'version' => null, 'model' => 'MiniMax-M3', 'count' => 2],
-			['reason' => null, 'engine' => 'minimax', 'version' => null, 'model' => 'MiniMax-M2', 'count' => 1],
+			['reason' => null, 'engine' => 'minimax', 'engine_runtime_version' => null, 'engine_model' => 'MiniMax-M3', 'count' => 2],
+			['reason' => null, 'engine' => 'minimax', 'engine_runtime_version' => null, 'engine_model' => 'MiniMax-M2', 'count' => 1],
 		]);
 
 		$this->assertSame([
-			['engine' => 'minimax', 'version' => null, 'model' => 'MiniMax-M3', 'count' => 2],
-			['engine' => 'minimax', 'version' => null, 'model' => 'MiniMax-M2', 'count' => 1],
+			['engine' => 'minimax', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => null, 'engine_model' => 'MiniMax-M3', 'count' => 2],
+			['engine' => 'minimax', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => null, 'engine_model' => 'MiniMax-M2', 'count' => 1],
 		], $report['read_by_engine'], 'the model is part of the provenance, not a detail under the provider');
 	}
 
 	public function testNoTextRowsNameTheReaderNotTheVersion(): void
 	{
 		$report = $this->report(10, [
-			['reason' => 'skip_ocred_by_ocrflow_found_nothing', 'engine' => 'google', 'version' => '3.16.0', 'count' => 2],
-			['reason' => 'skip_ocred_by_ocrflow_found_nothing', 'engine' => 'google', 'version' => '3.15.0', 'count' => 3],
+			['reason' => 'skip_ocred_by_ocrflow_found_nothing', 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'count' => 2],
+			['reason' => 'skip_ocred_by_ocrflow_found_nothing', 'engine' => 'google', 'engine_runtime_version' => '3.15.0', 'count' => 3],
 		]);
 
 		$this->assertSame([
-			['engine' => 'google', 'version' => null, 'model' => null, 'count' => 5],
+			['engine' => 'google', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => null, 'engine_model' => null, 'count' => 5],
 		], $report['no_text_by_engine'], 'two versions of one reader are one row');
 	}
 
@@ -137,7 +191,7 @@ class PanelReportTest extends TestCase
 		// `error_worker_job_reference_stale` means the row lost its job, not
 		// that the file is fine. It stays an error the owner can see.
 		$report = $this->report(10, [
-			['reason' => 'error_worker_job_reference_stale', 'engine' => null, 'version' => null, 'count' => 1],
+			['reason' => 'error_worker_job_reference_stale', 'engine' => null, 'engine_runtime_version' => null, 'count' => 1],
 		]);
 
 		$this->assertSame(1, $report['by_code']['error_worker_job_reference_stale'] ?? 0);

@@ -81,11 +81,11 @@ class StatusBlocksTest extends TestCase
 				'error_file_broken' => 5,
 			],
 			'read_by_engine' => [
-				['engine' => 'google', 'version' => '3.16.0', 'count' => 1630],
-				['engine' => 'google', 'version' => null, 'count' => 1012],
+				['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 1630],
+				['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => null, 'engine_model' => null, 'count' => 1012],
 			],
 			'no_text_by_engine' => [
-				['engine' => 'google', 'version' => null, 'count' => 15],
+				['engine' => 'google', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => null, 'engine_model' => null, 'count' => 15],
 			],
 			'gone' => 0,
 		];
@@ -95,8 +95,8 @@ class StatusBlocksTest extends TestCase
 	{
 		$report = $this->liveReport();
 		$report['read_by_engine'] = [
-			['engine' => 'minimax', 'version' => null, 'model' => 'MiniMax-M3', 'count' => 2],
-			['engine' => 'minimax', 'version' => null, 'model' => 'MiniMax-M2', 'count' => 1],
+			['engine' => 'minimax', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => null, 'engine_model' => 'MiniMax-M3', 'count' => 2],
+			['engine' => 'minimax', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => null, 'engine_model' => 'MiniMax-M2', 'count' => 1],
 		];
 		$report['no_text_by_engine'] = [];
 
@@ -104,6 +104,50 @@ class StatusBlocksTest extends TestCase
 
 		$this->assertCount(2, $rows);
 		$this->assertNotSame($rows[0]['key'], $rows[1]['key']);
+	}
+
+	public function testReadRowShowsApiRuntimeVersionAndModel(): void
+	{
+		$report = $this->liveReport();
+		$report['read_by_engine'] = [[
+			'engine' => 'minimax',
+			'engine_api' => 'minimax-chat-completions',
+			'engine_runtime_name' => null,
+			'engine_runtime_version' => null,
+			'engine_model' => 'MiniMax-M3',
+			'count' => 2,
+		]];
+		$report['no_text_by_engine'] = [];
+
+		$rows = $this->controller($report)->index()->getData()['blocks'][2]['rows'];
+
+		$this->assertSame('MiniMax · minimax-chat-completions · MiniMax-M3', $rows[0]['label']);
+	}
+
+	public function testTwoApisOfOneProviderGetDistinctRowKeys(): void
+	{
+		$report = $this->liveReport();
+		$report['read_by_engine'] = [
+			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 2],
+			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v2', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 1],
+		];
+		$report['no_text_by_engine'] = [];
+
+		$rows = $this->controller($report)->index()->getData()['blocks'][2]['rows'];
+
+		$this->assertCount(2, $rows);
+		$this->assertNotSame($rows[0]['key'], $rows[1]['key']);
+		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision 3.16.0', $rows[0]['label']);
+		$this->assertSame('Google · google.cloud.vision_v2 · google-cloud-vision 3.16.0', $rows[1]['label']);
+	}
+
+	public function testAbsentFactsAreNotPlaceheld(): void
+	{
+		$read = $this->controller($this->liveReport())->index()->getData()['blocks'][2];
+
+		foreach ($read['rows'] as $row) {
+			$this->assertStringNotContainsString('version not recorded', $row['label']);
+		}
 	}
 
 	public function testTheSixBlocksComeInPanelOrder(): void
@@ -145,8 +189,8 @@ class StatusBlocksTest extends TestCase
 		// stamp is ours + 15 read with no text = 2,657 files, each counted once.
 		$this->assertSame(2657, $read['count']);
 		$this->assertSame(2657, array_sum(array_column($read['rows'], 'count')));
-		$this->assertSame('Google 3.16.0', $read['rows'][0]['label']);
-		$this->assertSame('Google, version not recorded', $read['rows'][1]['label']);
+		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision 3.16.0', $read['rows'][0]['label']);
+		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision', $read['rows'][1]['label']);
 		$this->assertSame('Google, no text to transcribe', $read['rows'][2]['label'], 'the row names the reader, not us');
 	}
 

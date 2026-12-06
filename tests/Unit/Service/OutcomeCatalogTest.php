@@ -86,13 +86,48 @@ class OutcomeCatalogTest extends TestCase
 		$this->assertSame('read', OutcomeCatalog::for(null)['block']);
 	}
 
-	public function testTheEngineLabelIsOneImplementationForEveryRow(): void
+	public function testProvenanceLabelsEveryRecordedFact(): void
 	{
-		$this->assertSame('Google 3.16.0', OutcomeCatalog::engine('google', '3.16.0'));
-		$this->assertSame('Google, version not recorded', OutcomeCatalog::engine('google', null));
-		$this->assertSame('Engine not recorded, version not recorded', OutcomeCatalog::engine(null, null), 'no engine and no version: both facts are stated');
-		$this->assertSame('Engine not recorded 1.0', OutcomeCatalog::engine(null, '1.0'), 'a version is stated even when the engine is not');
+		$this->assertSame(
+			'Google · google.cloud.vision_v1 · google-cloud-vision 3.16.0',
+			OutcomeCatalog::provenance('google', 'google.cloud.vision_v1', 'google-cloud-vision', '3.16.0', null),
+		);
+		$this->assertSame(
+			'Google · google.cloud.vision_v1 · google-cloud-vision',
+			OutcomeCatalog::provenance('google', 'google.cloud.vision_v1', 'google-cloud-vision', null, null),
+			'an unrecorded version is omitted, not labelled',
+		);
+		$this->assertSame(
+			'Tesseract · tesseract 5.3.4',
+			OutcomeCatalog::provenance('tesseract', null, 'tesseract', '5.3.4', null),
+		);
+		$this->assertSame(
+			'MiniMax · minimax-chat-completions · MiniMax-M3',
+			OutcomeCatalog::provenance('minimax', 'minimax-chat-completions', null, null, 'MiniMax-M3'),
+		);
+		$this->assertSame('Google', OutcomeCatalog::provenance('google', null, null, null, null));
+		$this->assertSame('Engine not recorded · 1.0', OutcomeCatalog::provenance(null, null, null, '1.0', null));
+		$this->assertSame('Engine not recorded', OutcomeCatalog::provenance(null, null, null, null, null));
+	}
+
+	public function testProvenanceKeySeparatesEveryFact(): void
+	{
+		$full = OutcomeCatalog::provenanceKey('google', 'google.cloud.vision_v1', 'google-cloud-vision', '3.16.0', null);
+		$one = OutcomeCatalog::provenanceKey('google', null, null, null, null);
+
+		$this->assertSame("google\x1fgoogle.cloud.vision_v1\x1fgoogle-cloud-vision\x1f3.16.0\x1f", $full);
+		$this->assertNotSame($full, $one);
+		$this->assertNotSame(
+			OutcomeCatalog::provenanceKey('minimax', null, null, null, 'MiniMax-M3'),
+			OutcomeCatalog::provenanceKey('minimax', null, null, null, 'MiniMax-M2'),
+			'the model is part of the identity',
+		);
+	}
+
+	public function testTheReaderNameIsTheSameEverywhere(): void
+	{
 		$this->assertSame('MiniMax', OutcomeCatalog::reader('minimax'));
 		$this->assertSame('Tesseract', OutcomeCatalog::reader('tesseract'));
+		$this->assertSame('Engine not recorded', OutcomeCatalog::reader(null));
 	}
 }

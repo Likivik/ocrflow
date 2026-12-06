@@ -421,17 +421,61 @@ class OutcomeCatalog
 	}
 
 	/**
-	 * Who read the file, and with which version — one implementation for the
-	 * read rows and the no-text rows, so they cannot drift apart in wording.
+	 * The identity of one read: every fact that can make two rows different.
+	 *
+	 * `reason` is not part of this key — a read and a no-text row can share the
+	 * same engine facts but belong to different blocks.
 	 */
-	public static function engine(?string $engine, ?string $version): string
-	{
-		$who = self::reader($engine);
-		if ($version === null) {
-			return $who . ', version not recorded';
+	public static function provenanceKey(
+		?string $engine,
+		?string $engineApi,
+		?string $runtimeName,
+		?string $runtimeVersion,
+		?string $model,
+	): string {
+		return implode("\x1f", [
+			$engine ?? '',
+			$engineApi ?? '',
+			$runtimeName ?? '',
+			$runtimeVersion ?? '',
+			$model ?? '',
+		]);
+	}
+
+	/**
+	 * Who read the file, with every recorded provenance fact.
+	 *
+	 * Missing facts are omitted: "version not recorded" is a placeholder that
+	 * reads like a fact and hides which part is missing.
+	 */
+	public static function provenance(
+		?string $engine,
+		?string $engineApi,
+		?string $runtimeName,
+		?string $runtimeVersion,
+		?string $model,
+	): string {
+		$parts = [self::reader($engine)];
+
+		if ($engineApi !== null && $engineApi !== '') {
+			$parts[] = $engineApi;
 		}
 
-		return $who . ' ' . $version;
+		if ($runtimeName !== null && $runtimeName !== '') {
+			$runtime = $runtimeName;
+			if ($runtimeVersion !== null && $runtimeVersion !== '') {
+				$runtime .= ' ' . $runtimeVersion;
+			}
+			$parts[] = $runtime;
+		} elseif ($runtimeVersion !== null && $runtimeVersion !== '') {
+			$parts[] = $runtimeVersion;
+		}
+
+		if ($model !== null && $model !== '') {
+			$parts[] = $model;
+		}
+
+		return implode(' · ', $parts);
 	}
 
 	/**

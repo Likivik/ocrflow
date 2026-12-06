@@ -124,13 +124,15 @@ class StatusController extends OCSController
 			if ($id === 'read') {
 				foreach ($report['read_by_engine'] as $engineRow) {
 					$engine = $engineRow['engine'];
-					$version = $engineRow['version'];
-					$model = $engineRow['model'] ?? null;
-					$label2 = OutcomeCatalog::engine($engine, $version);
+					$engineApi = $engineRow['engine_api'] ?? null;
+					$runtimeName = $engineRow['engine_runtime_name'] ?? null;
+					$version = $engineRow['engine_runtime_version'] ?? null;
+					$model = $engineRow['engine_model'] ?? null;
+					$label2 = OutcomeCatalog::provenance($engine, $engineApi, $runtimeName, $version, $model);
 					// A known version below the bar is the one case worth
 					// re-reading; an unknown version is unknown, not bad.
 					$rows[] = \OCA\OcrFlow\Report\CategoryRow::of(
-						($engine ?? '') . '|' . ($version ?? '') . '|' . ($model ?? ''),
+						OutcomeCatalog::provenanceKey($engine, $engineApi, $runtimeName, $version, $model),
 						$label2,
 						$engineRow['count'],
 						null,
@@ -389,44 +391,4 @@ class StatusController extends OCSController
 		]);
 	}
 
-	/**
-	 * "by google 3.16.0" / "by google, version not recorded" / "by an engine we
-	 * did not record" — one place, so the read rows and the no-text rows cannot
-	 * drift apart in wording.
-	 */
-	private function engineLabel(?string $engine, ?string $version): string
-	{
-		if ($version === null) {
-			return OutcomeCatalog::reader($engine) . ', version not recorded';
-		}
-
-		return OutcomeCatalog::reader($engine) . ' ' . $version;
-	}
-
-	/**
-	 * Who read the file, with no claim about the version — the no-text rows say
-	 * this and stop there, because the version is not what they answer.
-	 */
-	private function readerLabel(?string $engine): string
-	{
-		if ($engine === null) {
-			return 'Engine not recorded';
-		}
-
-		return $this->engineDisplayName($engine);
-	}
-
-	/**
-	 * The engine's own spelling. They are proper nouns and the panel prints them
-	 * in a column next to counts, where a lowercase `google` reads like a code.
-	 */
-	private function engineDisplayName(string $engine): string
-	{
-		return match (strtolower($engine)) {
-			'google' => 'Google',
-			'minimax' => 'MiniMax',
-			'tesseract' => 'Tesseract',
-			default => mb_strtoupper(mb_substr($engine, 0, 1)) . mb_substr($engine, 1),
-		};
-	}
 }

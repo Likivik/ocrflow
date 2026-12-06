@@ -71,6 +71,9 @@ export default {
 .ocrflow-panel__status{
 	flex: 1 1 auto;
 	min-width: 0;
+	/* Provenance labels contain long unbroken API and runtime names; let them
+	   wrap instead of pushing the count out of the row. */
+	overflow-wrap: anywhere;
 	/* No text-transform: the labels are sentences ("read it, no text to
 	   transcribe") or engine names ("by google 3.16.0"), and capitalising every
 	   word turned them into Titles. */
