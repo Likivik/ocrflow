@@ -111,11 +111,11 @@ class PanelReport
 			if ($code === '' || $code === 'skip_ocred_by_ocrflow') {
 				$read[$engineKey] = ($read[$engineKey] ?? 0) + $group['count'];
 			}
-			// "No text" is named by the reader that looked, so it splits by
-			// engine only: two versions of one reader are one row.
+			// "No text" is named by the reader that looked. Keep every
+			// recorded fact: the panel collapses versions at display time,
+			// and a legacy path must not throw the facts away first.
 			if ($code === 'skip_ocred_by_ocrflow_found_nothing') {
-				$noTextKey = OutcomeCatalog::provenanceKey($group['engine'] ?? null, null, null, null, null);
-				$noText[$noTextKey] = ($noText[$noTextKey] ?? 0) + $group['count'];
+				$noText[$engineKey] = ($noText[$engineKey] ?? 0) + $group['count'];
 			}
 		}
 

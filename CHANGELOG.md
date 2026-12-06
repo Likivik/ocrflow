@@ -3,6 +3,21 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.77 — 2026-12-06
+
+### Changed
+
+- **Read rows group versions under one reader.** Rows that differ only by
+  runtime version now collapse into one row; the versions and their counts are
+  shown in the row's hover/focus popover. The visible label keeps the provider,
+  API, runtime name and model, so two different APIs or models cannot become
+  indistinguishable rows.
+- **“No text to transcribe” rows carry the same provenance.** They show the
+  API and runtime, and their version split is in the same popover, instead of
+  naming only the provider.
+
+App-only; worker stays 0.4.3.
+
 ## 0.1.76 — 2026-12-06
 
 ### Changed

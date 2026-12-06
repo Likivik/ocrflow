@@ -106,7 +106,7 @@ class StatusBlocksTest extends TestCase
 		$this->assertNotSame($rows[0]['key'], $rows[1]['key']);
 	}
 
-	public function testReadRowShowsApiRuntimeVersionAndModel(): void
+	public function testReadRowShowsApiAndModel(): void
 	{
 		$report = $this->liveReport();
 		$report['read_by_engine'] = [[
@@ -122,6 +122,7 @@ class StatusBlocksTest extends TestCase
 		$rows = $this->controller($report)->index()->getData()['blocks'][2]['rows'];
 
 		$this->assertSame('MiniMax · minimax-chat-completions · MiniMax-M3', $rows[0]['label']);
+		$this->assertSame('Versions: not recorded (2)', $rows[0]['title']);
 	}
 
 	public function testTwoApisOfOneProviderGetDistinctRowKeys(): void
@@ -137,8 +138,8 @@ class StatusBlocksTest extends TestCase
 
 		$this->assertCount(2, $rows);
 		$this->assertNotSame($rows[0]['key'], $rows[1]['key']);
-		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision 3.16.0', $rows[0]['label']);
-		$this->assertSame('Google · google.cloud.vision_v2 · google-cloud-vision 3.16.0', $rows[1]['label']);
+		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision', $rows[0]['label']);
+		$this->assertSame('Google · google.cloud.vision_v2 · google-cloud-vision', $rows[1]['label']);
 	}
 
 	public function testAbsentFactsAreNotPlaceheld(): void
@@ -189,17 +190,42 @@ class StatusBlocksTest extends TestCase
 		// stamp is ours + 15 read with no text = 2,657 files, each counted once.
 		$this->assertSame(2657, $read['count']);
 		$this->assertSame(2657, array_sum(array_column($read['rows'], 'count')));
-		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision 3.16.0', $read['rows'][0]['label']);
-		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision', $read['rows'][1]['label']);
-		$this->assertSame('Google, no text to transcribe', $read['rows'][2]['label'], 'the row names the reader, not us');
+		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision', $read['rows'][0]['label']);
+		$this->assertSame(2642, $read['rows'][0]['count']);
+		$this->assertSame('Google, no text to transcribe', $read['rows'][1]['label'], 'the row names the reader, not us');
+		$this->assertSame(15, $read['rows'][1]['count']);
+	}
+
+	public function testVersionsCollapseAndNoTextCarriesTheSameDetail(): void
+	{
+		$report = $this->liveReport();
+		$report['read_by_engine'] = [
+			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 2289],
+			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.15.0', 'engine_model' => null, 'count' => 357],
+		];
+		$report['no_text_by_engine'] = [
+			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 8],
+			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.15.0', 'engine_model' => null, 'count' => 3],
+		];
+
+		$read = $this->controller($report)->index()->getData()['blocks'][2];
+
+		$this->assertSame(2657, $read['count']);
+		$this->assertCount(2, $read['rows']);
+		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision', $read['rows'][0]['label']);
+		$this->assertSame(2646, $read['rows'][0]['count']);
+		$this->assertSame('Versions: 3.16.0 (2289), 3.15.0 (357)', $read['rows'][0]['title']);
+		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision, no text to transcribe', $read['rows'][1]['label']);
+		$this->assertSame(11, $read['rows'][1]['count']);
+		$this->assertSame('Versions: 3.16.0 (8), 3.15.0 (3)', $read['rows'][1]['title']);
 	}
 
 	public function testAnUnknownVersionIsNotFlaggedAsBelowBar(): void
 	{
 		$read = $this->controller($this->liveReport())->index()->getData()['blocks'][2];
 
-		$this->assertFalse($read['rows'][0]['below_bar'], 'google 3.16.0 meets the default bar');
-		$this->assertFalse($read['rows'][1]['below_bar'], 'an unrecorded version is unknown, not bad');
+		$this->assertCount(2, $read['rows']);
+		$this->assertFalse($read['rows'][0]['below_bar'], '3.16.0 meets the default bar; an unrecorded version is unknown, not bad');
 	}
 
 	public function testTheErrorBlockIsLabelledWithTheAppsOwnSentence(): void

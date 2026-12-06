@@ -204,8 +204,7 @@ class ReportCheck extends Command
 				$read[$engineKey] = ($read[$engineKey] ?? 0) + 1;
 			}
 			if ($code === 'skip_ocred_by_ocrflow_found_nothing') {
-				$noTextKey = OutcomeCatalog::provenanceKey($row['engine'] === null ? null : (string) $row['engine'], null, null, null, null);
-				$noText[$noTextKey] = ($noText[$noTextKey] ?? 0) + 1;
+				$noText[$engineKey] = ($noText[$engineKey] ?? 0) + 1;
 			}
 		}
 		foreach ($live as $fileId => $status) {

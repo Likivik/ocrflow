@@ -174,7 +174,7 @@ class PanelReportTest extends TestCase
 		], $report['read_by_engine'], 'the model is part of the provenance, not a detail under the provider');
 	}
 
-	public function testNoTextRowsNameTheReaderNotTheVersion(): void
+	public function testNoTextRowsKeepEveryRecordedFact(): void
 	{
 		$report = $this->report(10, [
 			['reason' => 'skip_ocred_by_ocrflow_found_nothing', 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'count' => 2],
@@ -182,8 +182,9 @@ class PanelReportTest extends TestCase
 		]);
 
 		$this->assertSame([
-			['engine' => 'google', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => null, 'engine_model' => null, 'count' => 5],
-		], $report['no_text_by_engine'], 'two versions of one reader are one row');
+			['engine' => 'google', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => '3.15.0', 'engine_model' => null, 'count' => 3],
+			['engine' => 'google', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 2],
+		], $report['no_text_by_engine'], 'the raw report keeps every fact; the panel collapses versions later');
 	}
 
 	public function testAStaleJobReferenceStaysVisible(): void
