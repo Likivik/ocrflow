@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\OcrFlow\Report;
 
+use OCA\OcrFlow\Service\OutcomeCatalog;
 use OCA\OcrFlow\Storage\DiskFiles;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -55,8 +56,8 @@ class PanelReport
 	 *   unreadable_format: int,
 	 *   queue: array{queued: int, claimed: int},
 	 *   by_code: array<string, int>,
-	 *   read_by_engine: list<array{engine: ?string, version: ?string, count: int}>,
-	 *   no_text_by_engine: list<array{engine: ?string, version: ?string, count: int}>
+	 *   read_by_engine: list<array{engine: ?string, engine_api: ?string, engine_runtime_name: ?string, engine_runtime_version: ?string, engine_model: ?string, count: int}>,
+	 *   no_text_by_engine: list<array{engine: ?string, engine_api: ?string, engine_runtime_name: ?string, engine_runtime_version: ?string, engine_model: ?string, count: int}>
 	 * }
 	 */
 	public function forUser(string $uid): array
@@ -79,7 +80,7 @@ class PanelReport
 	 * The report from counts. No database, no ids, no order-dependent maps.
 	 *
 	 * @param array{queued: int, claimed: int} $queue distinct files per status
-	 * @param list<array{reason: ?string, engine: ?string, version: ?string, count: int}> $settled
+	 * @param list<array{reason: ?string, engine: ?string, engine_api?: ?string, engine_runtime_name?: ?string, engine_runtime_version?: ?string, engine_model?: ?string, count: int}> $settled
 	 * @return array<string, mixed>
 	 */
 	public static function assemble(int $total, int $empty, int $unreadable, array $queue, array $settled): array
@@ -100,14 +101,21 @@ class PanelReport
 			$settledFiles += $group['count'];
 			$byCode[$code] = ($byCode[$code] ?? 0) + $group['count'];
 
-			$engineKey = ($group['engine'] ?? '') . '|' . ($group['version'] ?? '') . '|' . ($group['model'] ?? '');
+			$engineKey = OutcomeCatalog::provenanceKey(
+				$group['engine'] ?? null,
+				$group['engine_api'] ?? null,
+				$group['engine_runtime_name'] ?? null,
+				$group['engine_runtime_version'] ?? null,
+				$group['engine_model'] ?? null,
+			);
 			if ($code === '' || $code === 'skip_ocred_by_ocrflow') {
 				$read[$engineKey] = ($read[$engineKey] ?? 0) + $group['count'];
 			}
 			// "No text" is named by the reader that looked, so it splits by
 			// engine only: two versions of one reader are one row.
 			if ($code === 'skip_ocred_by_ocrflow_found_nothing') {
-				$noText[($group['engine'] ?? '') . '|'] = ($noText[($group['engine'] ?? '') . '|'] ?? 0) + $group['count'];
+				$noTextKey = OutcomeCatalog::provenanceKey($group['engine'] ?? null, null, null, null, null);
+				$noText[$noTextKey] = ($noText[$noTextKey] ?? 0) + $group['count'];
 			}
 		}
 
@@ -167,7 +175,7 @@ class PanelReport
 	 * are identical.
 	 *
 	 * @param list<int> $liveIds
-	 * @return list<array{reason: ?string, engine: ?string, version: ?string, model: ?string, count: int}>
+	 * @return list<array{reason: ?string, engine: ?string, engine_api: ?string, engine_runtime_name: ?string, engine_runtime_version: ?string, engine_model: ?string, count: int}>
 	 */
 	private function settledGroups(string $uid, array $liveIds): array
 	{
@@ -176,7 +184,7 @@ class PanelReport
 
 		foreach ($chunks as $chunk) {
 			$qb = $this->db->getQueryBuilder();
-			$qb->select('l.reason', 'l.engine', 'l.engine_runtime_version', 'l.engine_model')
+			$qb->select('l.reason', 'l.engine', 'l.engine_api', 'l.engine_runtime_name', 'l.engine_runtime_version', 'l.engine_model')
 				->selectAlias($qb->func()->count('*'), 'n')
 				->from(self::FILES, 'l')
 				->innerJoin('l', 'filecache', 'f', $qb->expr()->eq('f.fileid', 'l.file_id'));
@@ -185,15 +193,24 @@ class PanelReport
 			if ($chunk !== []) {
 				$qb->andWhere($qb->expr()->notIn('l.file_id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
 			}
-			$qb->groupBy('l.reason', 'l.engine', 'l.engine_runtime_version', 'l.engine_model');
+			$qb->groupBy('l.reason', 'l.engine', 'l.engine_api', 'l.engine_runtime_name', 'l.engine_runtime_version', 'l.engine_model');
 
 			foreach ($qb->executeQuery()->fetchAll() as $row) {
-				$key = ($row['reason'] ?? '') . "\x1f" . ($row['engine'] ?? '') . "\x1f" . ($row['engine_runtime_version'] ?? '') . "\x1f" . ($row['engine_model'] ?? '');
+				$provenanceKey = OutcomeCatalog::provenanceKey(
+					$row['engine'] === null ? null : (string) $row['engine'],
+					$row['engine_api'] === null ? null : (string) $row['engine_api'],
+					$row['engine_runtime_name'] === null ? null : (string) $row['engine_runtime_name'],
+					$row['engine_runtime_version'] === null ? null : (string) $row['engine_runtime_version'],
+					$row['engine_model'] === null ? null : (string) $row['engine_model'],
+				);
+				$key = ($row['reason'] ?? '') . "\x1f" . $provenanceKey;
 				$groups[$key] ??= [
 					'reason' => $row['reason'] === null ? null : (string) $row['reason'],
 					'engine' => $row['engine'] === null ? null : (string) $row['engine'],
-					'version' => $row['engine_runtime_version'] === null ? null : (string) $row['engine_runtime_version'],
-					'model' => $row['engine_model'] === null ? null : (string) $row['engine_model'],
+					'engine_api' => $row['engine_api'] === null ? null : (string) $row['engine_api'],
+					'engine_runtime_name' => $row['engine_runtime_name'] === null ? null : (string) $row['engine_runtime_name'],
+					'engine_runtime_version' => $row['engine_runtime_version'] === null ? null : (string) $row['engine_runtime_version'],
+					'engine_model' => $row['engine_model'] === null ? null : (string) $row['engine_model'],
 					'count' => 0,
 				];
 				$groups[$key]['count'] += (int) $row['n'];
@@ -204,18 +221,20 @@ class PanelReport
 	}
 
 	/**
-	 * @param array<string, int> $counts key: engine|version|model
-	 * @return list<array{engine: ?string, version: ?string, model: ?string, count: int}>
+	 * @param array<string, int> $counts key from OutcomeCatalog::provenanceKey()
+	 * @return list<array{engine: ?string, engine_api: ?string, engine_runtime_name: ?string, engine_runtime_version: ?string, engine_model: ?string, count: int}>
 	 */
 	private static function engineSplit(array $counts): array
 	{
 		$out = [];
 		foreach ($counts as $key => $count) {
-			[$engine, $version, $model] = array_pad(explode('|', $key, 3), 3, '');
+			[$engine, $api, $runtimeName, $runtimeVersion, $model] = array_pad(explode("\x1f", $key, 5), 5, '');
 			$out[] = [
 				'engine' => $engine === '' ? null : $engine,
-				'version' => $version === '' ? null : $version,
-				'model' => $model === '' ? null : $model,
+				'engine_api' => $api === '' ? null : $api,
+				'engine_runtime_name' => $runtimeName === '' ? null : $runtimeName,
+				'engine_runtime_version' => $runtimeVersion === '' ? null : $runtimeVersion,
+				'engine_model' => $model === '' ? null : $model,
 				'count' => $count,
 			];
 		}
@@ -224,8 +243,10 @@ class PanelReport
 			// difference that shows up on one database and not another.
 			return ($b['count'] <=> $a['count'])
 				?: ((string) ($a['engine'] ?? '') <=> (string) ($b['engine'] ?? ''))
-				?: ((string) ($a['version'] ?? '') <=> (string) ($b['version'] ?? ''))
-				?: ((string) ($a['model'] ?? '') <=> (string) ($b['model'] ?? ''));
+				?: ((string) ($a['engine_api'] ?? '') <=> (string) ($b['engine_api'] ?? ''))
+				?: ((string) ($a['engine_runtime_name'] ?? '') <=> (string) ($b['engine_runtime_name'] ?? ''))
+				?: ((string) ($a['engine_runtime_version'] ?? '') <=> (string) ($b['engine_runtime_version'] ?? ''))
+				?: ((string) ($a['engine_model'] ?? '') <=> (string) ($b['engine_model'] ?? ''));
 		});
 		return $out;
 	}

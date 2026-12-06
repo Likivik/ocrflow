@@ -3,6 +3,19 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.76 — 2026-12-06
+
+### Changed
+
+- **The panel shows the full engine provenance.** Read rows now print the
+  provider, API, runtime name and version, and model when each was recorded.
+  Missing facts are omitted instead of being labelled "version not recorded".
+- **New app icon.** The old page silhouette drew its text lines in the same
+  colour as the page, so they were invisible; the replacement uses a single
+  even-odd path, so the text cuts survive the SVG sanitizer.
+
+App-only; worker stays 0.4.3.
+
 ## 0.1.75 — 2026-12-03
 
 ### Changed
