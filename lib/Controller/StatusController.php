@@ -15,6 +15,7 @@ use OCA\OcrFlow\Storage\EnqueueService;
 use OCA\OcrFlow\Storage\JobStore;
 use OCA\OcrFlow\Report\CategoryRow;
 use OCA\OcrFlow\Report\PanelReport;
+use OCA\OcrFlow\Report\ProvenanceRows;
 use OCA\OcrFlow\Service\AccessGate;
 use OCA\OcrFlow\Service\EnginePolicy;
 use OCA\OcrFlow\Service\OutcomeCatalog;
@@ -122,32 +123,12 @@ class StatusController extends OCSController
 			$count = $byBlock[$id] ?? 0;
 
 			if ($id === 'read') {
-				foreach ($report['read_by_engine'] as $engineRow) {
-					$engine = $engineRow['engine'];
-					$engineApi = $engineRow['engine_api'] ?? null;
-					$runtimeName = $engineRow['engine_runtime_name'] ?? null;
-					$version = $engineRow['engine_runtime_version'] ?? null;
-					$model = $engineRow['engine_model'] ?? null;
-					$label2 = OutcomeCatalog::provenance($engine, $engineApi, $runtimeName, $version, $model);
-					// A known version below the bar is the one case worth
-					// re-reading; an unknown version is unknown, not bad.
-					$rows[] = \OCA\OcrFlow\Report\CategoryRow::of(
-						OutcomeCatalog::provenanceKey($engine, $engineApi, $runtimeName, $version, $model),
-						$label2,
-						$engineRow['count'],
-						null,
-						$engine !== null && $version !== null && !$this->engine->meetsBar($engine, $version),
-					);
-				}
-				// "Nothing to transcribe" is a read: the reader is the fact the
-				// owner cares about, so this row is named by the engine that
-				// looked and found nothing — not by us in the abstract.
-				foreach ($report['no_text_by_engine'] as $noText) {
-					$rows[] = \OCA\OcrFlow\Report\CategoryRow::of(
-					'no_text|' . ($noText['engine'] ?? ''),
-					OutcomeCatalog::reader($noText['engine']) . ', no text to transcribe',
-					$noText['count'],
-				);
+				$meetsBar = fn (string $engine, string $version): bool => $this->engine->meetsBar($engine, $version);
+				$rows = ProvenanceRows::collapse($report['read_by_engine'], '', 'read|', $meetsBar);
+				// The no-text row is a read too: same reader, same version
+				// split, plus the status that says why it has no text.
+				foreach (ProvenanceRows::collapse($report['no_text_by_engine'], ', no text to transcribe', 'no_text|', $meetsBar) as $row) {
+					$rows[] = $row;
 				}
 			}
 
