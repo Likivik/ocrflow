@@ -26,7 +26,8 @@ class CategoryRow
 			'key' => $key,
 			'label' => $label,
 			'count' => $count,
-			// An optional longer explanation, shown as a tooltip.
+			// An optional longer explanation, shown in a popover. Newline-
+			// separated lines become separate paragraphs; one line is valid.
 			'title' => $title,
 			// A known engine version below the bar is the one case worth
 			// re-reading; an unknown version is unknown, not bad.
