@@ -3,6 +3,21 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.79 — 2026-12-07
+
+### Fixed
+
+- **A reason-less error is no longer counted as a successful read.** A
+  non-`done` ledger row with an empty reason is classified as
+  `error_worker_unclassified`, so it appears under “Can't read” instead of
+  “Engine not recorded”.
+- **Batch-queued jobs store the full Nextcloud path.** The disk scan now
+  prefixes filecache's `files/...` shape with the owning user, so the personal
+  scope can see the job. A one-way migration repairs the rows already stored
+  in `oc_ocrflow_jobs` and `oc_ocrflow_files`.
+
+App-only; worker stays 0.4.3.
+
 ## 0.1.78 — 2026-12-07
 
 ### Changed

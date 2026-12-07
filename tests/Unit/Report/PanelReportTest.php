@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
 class PanelReportTest extends TestCase
 {
 	/**
-	 * @param list<array{reason: ?string, engine: ?string, engine_api?: ?string, engine_runtime_name?: ?string, engine_runtime_version?: ?string, engine_model?: ?string, count: int}> $settled
+	 * @param list<array{status?: string, reason: ?string, engine: ?string, engine_api?: ?string, engine_runtime_name?: ?string, engine_runtime_version?: ?string, engine_model?: ?string, count: int}> $settled
 	 * @return array<string, mixed>
 	 */
 	private function report(int $total, array $settled, int $queued = 0, int $claimed = 0, int $empty = 0, int $unreadable = 0): array
@@ -197,5 +197,31 @@ class PanelReportTest extends TestCase
 
 		$this->assertSame(1, $report['by_code']['error_worker_job_reference_stale'] ?? 0);
 		$this->assertSame(9, $report['never_processed']);
+	}
+
+	public function testAnErrorWithNoReasonIsNotARead(): void
+	{
+		$report = $this->report(10, [[
+			'status' => 'error',
+			'reason' => null,
+			'engine' => null,
+			'count' => 1,
+		]]);
+
+		$this->assertSame([], $report['read_by_engine'], 'an error is never a read');
+		$this->assertSame(1, $report['by_code']['error_worker_unclassified'] ?? 0, 'the row is an unclassified error');
+		$this->assertSame(9, $report['never_processed'], 'the file was attempted, so it is not unprocessed');
+	}
+
+	public function testAReasonlessDoneRowAndAReasonlessErrorDoNotShareAGroup(): void
+	{
+		$report = $this->report(10, [
+			['status' => 'done', 'reason' => null, 'engine' => 'tesseract', 'count' => 2],
+			['status' => 'error', 'reason' => null, 'engine' => 'tesseract', 'count' => 1],
+		]);
+
+		$this->assertSame(2, $report['by_code'][''] ?? 0, 'two done rows with no reason are reads');
+		$this->assertSame(1, $report['by_code']['error_worker_unclassified'] ?? 0, 'the error stays separate');
+		$this->assertSame(2, $report['read_by_engine'][0]['count'], 'only the done rows reach the read split');
 	}
 }

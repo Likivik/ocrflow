@@ -91,7 +91,14 @@ class PanelReport
 		$settledFiles = 0;
 
 		foreach ($settled as $group) {
+			$status = (string) ($group['status'] ?? self::STATUS_DONE);
 			$code = $group['reason'] ?? '';
+			// A missing reason is only a successful read when the row is done.
+			// An error or a skip with no reason is an unclassified failure, not
+			// a read with an unknown engine.
+			if ($code === '' && $status !== self::STATUS_DONE) {
+				$code = 'error_worker_unclassified';
+			}
 			// The file was not there when the worker fetched it, so these bytes
 			// were never read. The report is built from the disk, so a row here
 			// means the file is back: unprocessed, not settled, not an error.
@@ -184,7 +191,7 @@ class PanelReport
 
 		foreach ($chunks as $chunk) {
 			$qb = $this->db->getQueryBuilder();
-			$qb->select('l.reason', 'l.engine', 'l.engine_api', 'l.engine_runtime_name', 'l.engine_runtime_version', 'l.engine_model')
+			$qb->select('l.status', 'l.reason', 'l.engine', 'l.engine_api', 'l.engine_runtime_name', 'l.engine_runtime_version', 'l.engine_model')
 				->selectAlias($qb->func()->count('*'), 'n')
 				->from(self::FILES, 'l')
 				->innerJoin('l', 'filecache', 'f', $qb->expr()->eq('f.fileid', 'l.file_id'));
@@ -193,7 +200,7 @@ class PanelReport
 			if ($chunk !== []) {
 				$qb->andWhere($qb->expr()->notIn('l.file_id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
 			}
-			$qb->groupBy('l.reason', 'l.engine', 'l.engine_api', 'l.engine_runtime_name', 'l.engine_runtime_version', 'l.engine_model');
+			$qb->groupBy('l.status', 'l.reason', 'l.engine', 'l.engine_api', 'l.engine_runtime_name', 'l.engine_runtime_version', 'l.engine_model');
 
 			foreach ($qb->executeQuery()->fetchAll() as $row) {
 				$provenanceKey = OutcomeCatalog::provenanceKey(
@@ -203,8 +210,12 @@ class PanelReport
 					$row['engine_runtime_version'] === null ? null : (string) $row['engine_runtime_version'],
 					$row['engine_model'] === null ? null : (string) $row['engine_model'],
 				);
-				$key = ($row['reason'] ?? '') . "\x1f" . $provenanceKey;
+				// Status is part of the group: a done row and an error row with
+				// the same empty reason are different verdicts and must not be
+				// merged into whichever status the query returned first.
+				$key = ((string) $row['status']) . "\x1f" . ($row['reason'] ?? '') . "\x1f" . $provenanceKey;
 				$groups[$key] ??= [
+					'status' => (string) $row['status'],
 					'reason' => $row['reason'] === null ? null : (string) $row['reason'],
 					'engine' => $row['engine'] === null ? null : (string) $row['engine'],
 					'engine_api' => $row['engine_api'] === null ? null : (string) $row['engine_api'],

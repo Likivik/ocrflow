@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\OcrFlow\Storage;
 
 use OCP\IConfig;
+use OCA\OcrFlow\Service\UserScope;
 
 /**
  * Who the "process N files" button may take, and in what order.
@@ -72,6 +73,7 @@ class Batch
 				$young++;
 				continue;
 			}
+			$row['path'] = UserScope::canonicalPath($uid, (string) $row['path']);
 			$ready[] = $row;
 		}
 		usort($ready, static fn (array $a, array $b): int => strcmp((string) $a['path'], (string) $b['path']));
