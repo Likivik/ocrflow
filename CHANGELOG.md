@@ -3,6 +3,20 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.78 — 2026-12-07
+
+### Changed
+
+- **Panel rows show the reader name, not the full provenance tuple.** Read rows
+  print the product and model (`Google Cloud Vision`, `MiniMax M3`).
+- **The provenance popover is removed.** Runtime versions are no longer shown
+  in the panel; a below-bar row keeps one short native title explaining its
+  amber state. Error rows keep their sentence.
+- **No-text rows say “no text found”.** They stay a read row with the same
+  reader, plus the status that says why it has no text.
+
+App-only; worker stays 0.4.3.
+
 ## 0.1.77 — 2026-12-06
 
 ### Changed
