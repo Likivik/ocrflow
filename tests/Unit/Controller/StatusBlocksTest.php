@@ -106,7 +106,7 @@ class StatusBlocksTest extends TestCase
 		$this->assertNotSame($rows[0]['key'], $rows[1]['key']);
 	}
 
-	public function testReadRowShowsApiAndModel(): void
+	public function testReadRowShowsTheModel(): void
 	{
 		$report = $this->liveReport();
 		$report['read_by_engine'] = [[
@@ -121,8 +121,8 @@ class StatusBlocksTest extends TestCase
 
 		$rows = $this->controller($report)->index()->getData()['blocks'][2]['rows'];
 
-		$this->assertSame('MiniMax · minimax-chat-completions · MiniMax-M3', $rows[0]['label']);
-		$this->assertSame('Versions: not recorded (2)', $rows[0]['title']);
+		$this->assertSame('MiniMax M3', $rows[0]['label']);
+		$this->assertNull($rows[0]['title']);
 	}
 
 	public function testTwoApisOfOneProviderGetDistinctRowKeys(): void
@@ -138,8 +138,8 @@ class StatusBlocksTest extends TestCase
 
 		$this->assertCount(2, $rows);
 		$this->assertNotSame($rows[0]['key'], $rows[1]['key']);
-		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision', $rows[0]['label']);
-		$this->assertSame('Google · google.cloud.vision_v2 · google-cloud-vision', $rows[1]['label']);
+		$this->assertSame('Google Cloud Vision', $rows[0]['label']);
+		$this->assertSame('Google Cloud Vision', $rows[1]['label']);
 	}
 
 	public function testAbsentFactsAreNotPlaceheld(): void
@@ -190,13 +190,13 @@ class StatusBlocksTest extends TestCase
 		// stamp is ours + 15 read with no text = 2,657 files, each counted once.
 		$this->assertSame(2657, $read['count']);
 		$this->assertSame(2657, array_sum(array_column($read['rows'], 'count')));
-		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision', $read['rows'][0]['label']);
+		$this->assertSame('Google Cloud Vision', $read['rows'][0]['label']);
 		$this->assertSame(2642, $read['rows'][0]['count']);
-		$this->assertSame('Google, no text to transcribe', $read['rows'][1]['label'], 'the row names the reader, not us');
+		$this->assertSame('Google Cloud Vision, no text found', $read['rows'][1]['label'], 'the row names the reader, not us');
 		$this->assertSame(15, $read['rows'][1]['count']);
 	}
 
-	public function testVersionsCollapseAndNoTextCarriesTheSameDetail(): void
+	public function testVersionsCollapseAndNoTextKeepsCounts(): void
 	{
 		$report = $this->liveReport();
 		$report['read_by_engine'] = [
@@ -212,12 +212,12 @@ class StatusBlocksTest extends TestCase
 
 		$this->assertSame(2657, $read['count']);
 		$this->assertCount(2, $read['rows']);
-		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision', $read['rows'][0]['label']);
+		$this->assertSame('Google Cloud Vision', $read['rows'][0]['label']);
 		$this->assertSame(2646, $read['rows'][0]['count']);
-		$this->assertSame('Versions: 3.16.0 (2289), 3.15.0 (357)', $read['rows'][0]['title']);
-		$this->assertSame('Google · google.cloud.vision_v1 · google-cloud-vision, no text to transcribe', $read['rows'][1]['label']);
+		$this->assertNull($read['rows'][0]['title']);
+		$this->assertSame('Google Cloud Vision, no text found', $read['rows'][1]['label']);
 		$this->assertSame(11, $read['rows'][1]['count']);
-		$this->assertSame('Versions: 3.16.0 (8), 3.15.0 (3)', $read['rows'][1]['title']);
+		$this->assertNull($read['rows'][1]['title']);
 	}
 
 	public function testAnUnknownVersionIsNotFlaggedAsBelowBar(): void
@@ -233,6 +233,7 @@ class StatusBlocksTest extends TestCase
 		$error = $this->controller($this->liveReport())->index()->getData()['blocks'][5];
 
 		$this->assertSame('Damaged file', $error['rows'][0]['label']);
+		$this->assertSame('This file is damaged and cannot be read.', $error['rows'][0]['title']);
 	}
 
 	public function testBornDigitalAndImageAreCountedButHaveNoRows(): void
