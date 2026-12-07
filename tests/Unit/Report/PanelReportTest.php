@@ -198,4 +198,18 @@ class PanelReportTest extends TestCase
 		$this->assertSame(1, $report['by_code']['error_worker_job_reference_stale'] ?? 0);
 		$this->assertSame(9, $report['never_processed']);
 	}
+
+	public function testAnErrorWithNoReasonIsNotARead(): void
+	{
+		$report = $this->report(10, [[
+			'status' => 'error',
+			'reason' => null,
+			'engine' => null,
+			'count' => 1,
+		]]);
+
+		$this->assertSame([], $report['read_by_engine'], 'an error is never a read');
+		$this->assertSame(1, $report['by_code']['error_worker_unclassified'] ?? 0, 'the row is an unclassified error');
+		$this->assertSame(9, $report['never_processed'], 'the file was attempted, so it is not unprocessed');
+	}
 }
