@@ -151,7 +151,7 @@ class ReportCheck extends Command
 		foreach (array_chunk($fileIds, self::IN_CHUNK) as $chunk) {
 			$placeholders = implode(',', array_fill(0, count($chunk), '?'));
 			$found = $this->db->executeQuery(
-				'SELECT file_id, reason, engine, engine_api, engine_runtime_name, engine_runtime_version, engine_model FROM oc_ocrflow_files WHERE file_id IN (' . $placeholders . ')',
+				'SELECT file_id, status, reason, engine, engine_api, engine_runtime_name, engine_runtime_version, engine_model FROM oc_ocrflow_files WHERE file_id IN (' . $placeholders . ')',
 				$chunk,
 				array_fill(0, count($chunk), IQueryBuilder::PARAM_INT),
 			)->fetchAll();
@@ -188,6 +188,9 @@ class ReportCheck extends Command
 				continue;
 			}
 			$code = $row['reason'] === null ? '' : (string) $row['reason'];
+			if ($code === '' && ($row['status'] ?? 'done') !== 'done') {
+				$code = 'error_worker_unclassified';
+			}
 			if ($code === PanelReport::GHOST_REASON) {
 				continue;
 			}

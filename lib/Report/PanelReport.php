@@ -210,7 +210,10 @@ class PanelReport
 					$row['engine_runtime_version'] === null ? null : (string) $row['engine_runtime_version'],
 					$row['engine_model'] === null ? null : (string) $row['engine_model'],
 				);
-				$key = ($row['reason'] ?? '') . "\x1f" . $provenanceKey;
+				// Status is part of the group: a done row and an error row with
+				// the same empty reason are different verdicts and must not be
+				// merged into whichever status the query returned first.
+				$key = ((string) $row['status']) . "\x1f" . ($row['reason'] ?? '') . "\x1f" . $provenanceKey;
 				$groups[$key] ??= [
 					'status' => (string) $row['status'],
 					'reason' => $row['reason'] === null ? null : (string) $row['reason'],
