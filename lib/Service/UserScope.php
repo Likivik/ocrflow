@@ -42,6 +42,23 @@ final class UserScope
 	}
 
 	/**
+	 * Turn a filecache path into the full Nextcloud path every table stores.
+	 *
+	 * `oc_filecache.path` is relative to the storage (`files/Notes/scan.pdf`);
+	 * `oc_ocrflow_*` rows are absolute (`/alice/files/Notes/scan.pdf`). The
+	 * disk scan is the only producer that sees the first shape, so it
+	 * normalises there instead of teaching every reader two shapes.
+	 */
+	public static function canonicalPath(string $uid, string $path): string
+	{
+		$prefix = self::prefixFor($uid);
+		if ($prefix === '' || !str_starts_with($path, ltrim(self::FILES, '/'))) {
+			return $path;
+		}
+		return $prefix . substr($path, strlen(self::FILES) - 1);
+	}
+
+	/**
 	 * Whether `$path` is inside the scope `$prefix`.
 	 *
 	 * Prefix, not substring: `/alice/files/x.pdf` is Alice's, and

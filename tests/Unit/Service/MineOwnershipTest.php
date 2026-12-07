@@ -313,4 +313,20 @@ class MineOwnershipTest extends TestCase
 		$this->assertContains('error_file_broken', $policy->spellingsForVerdict(RetryPolicy::VERDICT_NEEDS_FIX));
 		$this->assertSame(RetryPolicy::VERDICT_REDO, $policy->verdict('skip_ocred_by_suspected_foreign'));
 	}
+
+	public function testAFilecachePathBecomesTheFullNextcloudPath(): void
+	{
+		$this->assertSame(
+			'/alice/files/Notes/scan.pdf',
+			UserScope::canonicalPath('alice', 'files/Notes/scan.pdf'),
+		);
+	}
+
+	public function testAPathThatIsAlreadyCanonicalIsLeftAlone(): void
+	{
+		$this->assertSame(
+			'/alice/files/Notes/scan.pdf',
+			UserScope::canonicalPath('alice', '/alice/files/Notes/scan.pdf'),
+		);
+	}
 }
