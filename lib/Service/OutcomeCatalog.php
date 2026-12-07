@@ -496,6 +496,30 @@ class OutcomeCatalog
 	}
 
 	/**
+	 * The short reader name the panel prints: the product, plus the model when
+	 * one was recorded.
+	 */
+	public static function readerName(?string $engine, ?string $model = null): string
+	{
+		$name = match (true) {
+			$engine === null => 'Engine not recorded',
+			strtolower($engine) === 'google' => 'Google Cloud Vision',
+			default => self::reader($engine),
+		};
+
+		if ($model !== null && $model !== '') {
+			$shortModel = preg_replace(
+				'/^' . preg_quote($name, '/') . '[-_ ]/i',
+				'',
+				$model,
+			);
+			$name .= ' ' . ($shortModel !== null && $shortModel !== '' ? $shortModel : $model);
+		}
+
+		return $name;
+	}
+
+	/**
 	 * The verdict for a code, or null when there is no code. Unknown codes get
 	 * the verdict of `error_worker_sent_unknown_code`.
 	 */
