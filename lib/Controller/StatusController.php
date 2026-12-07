@@ -125,9 +125,9 @@ class StatusController extends OCSController
 			if ($id === 'read') {
 				$meetsBar = fn (string $engine, string $version): bool => $this->engine->meetsBar($engine, $version);
 				$rows = ProvenanceRows::collapse($report['read_by_engine'], '', 'read|', $meetsBar);
-				// The no-text row is a read too: same reader, same version
-				// split, plus the status that says why it has no text.
-				foreach (ProvenanceRows::collapse($report['no_text_by_engine'], ', no text to transcribe', 'no_text|', $meetsBar) as $row) {
+				// The no-text row is a read too: same reader, plus the status
+				// that says why it has no text.
+				foreach (ProvenanceRows::collapse($report['no_text_by_engine'], ', no text found', 'no_text|', $meetsBar) as $row) {
 					$rows[] = $row;
 				}
 			}

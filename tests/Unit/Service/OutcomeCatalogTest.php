@@ -130,4 +130,13 @@ class OutcomeCatalogTest extends TestCase
 		$this->assertSame('Tesseract', OutcomeCatalog::reader('tesseract'));
 		$this->assertSame('Engine not recorded', OutcomeCatalog::reader(null));
 	}
+
+	public function testThePanelReaderNameNamesTheProductAndTheModel(): void
+	{
+		$this->assertSame('Google Cloud Vision', OutcomeCatalog::readerName('google', null));
+		$this->assertSame('MiniMax M3', OutcomeCatalog::readerName('minimax', 'MiniMax-M3'));
+		$this->assertSame('MiniMax', OutcomeCatalog::readerName('minimax', null));
+		$this->assertSame('Tesseract', OutcomeCatalog::readerName('tesseract', null));
+		$this->assertSame('Engine not recorded', OutcomeCatalog::readerName(null, null));
+	}
 }

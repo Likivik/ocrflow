@@ -12,10 +12,12 @@ use OCA\OcrFlow\Service\OutcomeCatalog;
 /**
  * Collapse raw provenance rows that differ only by runtime version.
  *
- * The report keeps one row per five-fact provenance tuple. A panel row is one
- * reader: two patch releases of the same runtime are one row, with the version
- * split carried in the tooltip. Rows that differ in engine, API, runtime name
- * or model stay apart: those are different readers.
+ * The report keeps one row per provenance tuple. A panel row is one reader:
+ * two patch releases of the same runtime are one row. Rows that differ in
+ * engine, API, runtime name or model stay apart: those are different readers.
+ *
+ * The panel prints the reader name only. Version detail is not shown, except
+ * for a short native title on a row whose version is below the quality bar.
  */
 final class ProvenanceRows
 {
@@ -41,21 +43,14 @@ final class ProvenanceRows
 			$key = $keyPrefix . OutcomeCatalog::provenanceKey($engine, $api, $runtimeName, null, $model);
 			$groups[$key] ??= [
 				'engine' => $engine,
-				'engine_api' => $api,
-				'engine_runtime_name' => $runtimeName,
 				'engine_model' => $model,
 				'count' => 0,
-				'versions' => [],
 				'below' => false,
 			];
 
 			$groups[$key]['count'] += (int) $row['count'];
-			$versionKey = $version ?? '';
-			$groups[$key]['versions'][$versionKey] ??= ['count' => 0, 'below' => false];
-			$groups[$key]['versions'][$versionKey]['count'] += (int) $row['count'];
 
 			if ($belowBar !== null && $engine !== null && $version !== null && !$belowBar($engine, $version)) {
-				$groups[$key]['versions'][$versionKey]['below'] = true;
 				$groups[$key]['below'] = true;
 			}
 		}
@@ -64,15 +59,9 @@ final class ProvenanceRows
 		foreach ($groups as $key => $group) {
 			$out[] = CategoryRow::of(
 				$key,
-				OutcomeCatalog::provenance(
-					$group['engine'],
-					$group['engine_api'],
-					$group['engine_runtime_name'],
-					null,
-					$group['engine_model'],
-				) . $labelSuffix,
+				OutcomeCatalog::readerName($group['engine'], $group['engine_model']) . $labelSuffix,
 				$group['count'],
-				self::versionTitle($group['versions']),
+				$group['below'] ? 'This runtime version is below the quality bar.' : null,
 				$group['below'],
 			);
 		}
@@ -84,31 +73,5 @@ final class ProvenanceRows
 		});
 
 		return $out;
-	}
-
-	/**
-	 * @param array<string, array{count: int, below: bool}> $versions
-	 */
-	private static function versionTitle(array $versions): ?string
-	{
-		if ($versions === []) {
-			return null;
-		}
-
-		uksort($versions, static function ($a, $b) use ($versions): int {
-			return ($versions[$b]['count'] <=> $versions[$a]['count'])
-				?: ($b <=> $a);
-		});
-
-		$parts = [];
-		foreach ($versions as $version => $info) {
-			$part = ($version === '' ? 'not recorded' : $version) . ' (' . $info['count'] . ')';
-			if ($info['below']) {
-				$part .= ' — below bar';
-			}
-			$parts[] = $part;
-		}
-
-		return 'Versions: ' . implode(', ', $parts);
 	}
 }
