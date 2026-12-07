@@ -66,6 +66,6 @@ class Version001021Date20261207180000 extends SimpleMigrationStep
 			  AND l."path" LIKE 'files/%'
 			SQL);
 
-		$output->info('ocrflow: ' . ($jobs + $files) . ' malformed path row(s) rewritten to the full Nextcloud path');
+		$output->info('ocrflow: ' . $jobs . ' job path(s) and ' . $files . ' ledger path(s) made absolute');
 	}
 }

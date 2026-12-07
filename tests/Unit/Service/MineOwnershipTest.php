@@ -329,4 +329,9 @@ class MineOwnershipTest extends TestCase
 			UserScope::canonicalPath('alice', '/alice/files/Notes/scan.pdf'),
 		);
 	}
+
+	public function testAnEmptyUidLeavesThePathAlone(): void
+	{
+		$this->assertSame('files/Notes/scan.pdf', UserScope::canonicalPath('', 'files/Notes/scan.pdf'));
+	}
 }

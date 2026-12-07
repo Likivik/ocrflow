@@ -37,7 +37,7 @@ class PathBackfillTest extends TestCase
 		$output = $this->createMock(IOutput::class);
 		$output->expects($this->once())
 			->method('info')
-			->with($this->stringContains('6 malformed path row(s)'));
+			->with('ocrflow: 3 job path(s) and 3 ledger path(s) made absolute');
 
 		(new Version001021Date20261207180000($connection))->postSchemaChange(
 			$output,
