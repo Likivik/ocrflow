@@ -81,7 +81,7 @@ class ProcessBatchTest extends TestCase
 		$result = $this->batch()->neverProcessedFor('alice', 10);
 
 		$this->assertSame(2, $result['readyTotal']);
-		$this->assertSame(['files/a.pdf', 'files/b.pdf'], array_column($result['ready'], 'path'), 'ordered by path, so repeat clicks walk folders predictably');
+		$this->assertSame(['/alice/files/a.pdf', '/alice/files/b.pdf'], array_column($result['ready'], 'path'), 'the stored path is the full Nextcloud path, not the filecache path');
 		$this->assertNull($result['ready'][0]['jobId'], 'a file with no job row has no job id to force');
 	}
 
