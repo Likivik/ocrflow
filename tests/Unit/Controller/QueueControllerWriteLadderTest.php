@@ -17,6 +17,7 @@ use OCA\OcrFlow\Service\FileExchange;
 use OCA\OcrFlow\Service\PendingResults;
 use OCA\OcrFlow\Service\RetryPolicy;
 use OCP\AppFramework\Http;
+use OCP\Files\NotPermittedException;
 use OCP\IConfig;
 use OCP\IRequest;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -358,5 +359,45 @@ class QueueControllerWriteLadderTest extends TestCase
 		$this->assertSame(Http::STATUS_OK, $response->getStatus());
 		$this->assertSame('skip_source_changed_result_saved', $finish['reason_code']);
 		$this->assertFalse($response->getData()['stashed']);
+	}
+
+	/**
+	 * [unit] A result file the app may not create is a named write failure.
+	 *
+	 * The observed production case: the target folder was root-owned, so the
+	 * app threw NotPermittedException while creating the PDF. Without this
+	 * catch the worker saw an unlabelled 500, recorded `app_5xx`, and retried
+	 * bytes that could never land.
+	 */
+	public function testResultFilePermissionFailureIsNamed(): void
+	{
+		$files = $this->exchange('old-etag', null);
+		$files->expects($this->once())->method('createBeside')->willThrowException(
+			new NotPermittedException('Could not create path')
+		);
+
+		$response = $this->controller(['name' => 'scan.pdf'], 'old-etag', $files)->resultFile(7);
+
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $response->getStatus());
+		$this->assertSame('error_result_write_failed', $response->getData()['reason_code']);
+		$this->assertSame('the result could not be saved', $response->getData()['message']);
+	}
+
+	/**
+	 * [unit] An in-place result the app may not replace is the same named
+	 * write failure, on the other endpoint.
+	 */
+	public function testPutFilePermissionFailureIsNamed(): void
+	{
+		$files = $this->exchange('old-etag', null);
+		$files->expects($this->once())->method('replace')->willThrowException(
+			new NotPermittedException('Could not create path')
+		);
+
+		$response = $this->controller([], 'old-etag', $files)->putFile(7);
+
+		$this->assertSame(Http::STATUS_INTERNAL_SERVER_ERROR, $response->getStatus());
+		$this->assertSame('error_result_write_failed', $response->getData()['reason_code']);
+		$this->assertSame('the result could not be saved', $response->getData()['message']);
 	}
 }

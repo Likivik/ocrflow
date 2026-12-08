@@ -77,6 +77,9 @@ REASON_CODES: dict[str, str] = {
     "file_gone": "error_worker_file_gone",
     "classifier_unavailable": "error_classifier_unavailable",
     "credentials_missing": "error_provider_credentials_missing",
+    # The app's own verdicts, passed through the worker unchanged.
+    "error_result_write_failed": "error_result_write_failed",
+    "error_worker_secret_rejected": "error_worker_secret_rejected",
     "app_4xx": "error_worker_request_malformed",
     "app_5xx": "error_app_answered_5xx",
     "engine_timeout": "error_provider_timed_out",

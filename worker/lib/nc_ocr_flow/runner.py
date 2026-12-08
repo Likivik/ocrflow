@@ -35,6 +35,7 @@ from .queue_client import (
     Job,
     QueueClient,
     QueueProtocolError,
+    WorkerUnauthorized,
 )
 from .quota_gate import QuotaGate
 from .readiness import report_configured_engine
@@ -71,6 +72,15 @@ def classify_failure(exc: BaseException) -> str:
     app_code = getattr(exc, "app_reason_code", None)
     if app_code == "error_source_file_zero_bytes":
         return "empty_source"
+    if app_code == "error_result_write_failed":
+        # The app refused the write itself: permissions, ownership, quota.
+        # 5xx would otherwise say "retry the same bytes", which cannot work
+        # until a person fixes the folder.
+        return "error_result_write_failed"
+    if isinstance(exc, WorkerUnauthorized):
+        # The queue secret was rejected, not an engine provider key. The app
+        # said no before any OCR work; a retry cannot fix a deployment.
+        return "error_worker_secret_rejected"
     if isinstance(exc, PageCountError):
         return "error_worker_page_count_failed"
     if isinstance(exc, BookingMismatch):

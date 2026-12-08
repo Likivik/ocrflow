@@ -202,3 +202,37 @@ def test_result_file_folder_gone(tmp_path: Path) -> None:
 
     with pytest.raises(FileGone):
         _client(FakeSession(FakeResult(404))).result_file(4, result)
+
+
+def test_put_file_keeps_the_apps_result_write_code(tmp_path: Path) -> None:
+    result = tmp_path / "out.pdf"
+    result.write_bytes(b"x")
+    body = _envelope(
+        {
+            "message": "the result could not be saved",
+            "reason_code": "error_result_write_failed",
+        }
+    )
+
+    with pytest.raises(QueueProtocolError) as caught:
+        _client(FakeSession(FakeResult(500, body))).put_file(5, result)
+
+    assert caught.value.status_code == 500
+    assert caught.value.app_reason_code == "error_result_write_failed"
+
+
+def test_result_file_keeps_the_apps_result_write_code(tmp_path: Path) -> None:
+    result = tmp_path / "scan.pdf"
+    result.write_bytes(b"x")
+    body = _envelope(
+        {
+            "message": "the result could not be saved",
+            "reason_code": "error_result_write_failed",
+        }
+    )
+
+    with pytest.raises(QueueProtocolError) as caught:
+        _client(FakeSession(FakeResult(500, body))).result_file(4, result)
+
+    assert caught.value.status_code == 500
+    assert caught.value.app_reason_code == "error_result_write_failed"

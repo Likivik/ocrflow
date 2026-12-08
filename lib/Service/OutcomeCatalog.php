@@ -228,7 +228,7 @@ class OutcomeCatalog
 		],
 		'error_result_write_failed' => [
 			'verdict' => 'needs_fix',
-			'text' => 'The result could not be saved back over the file.',
+			'text' => 'The result could not be saved to the file\'s folder.',
 			'short' => 'Result not saved',
 			'actor' => 'deployment',
 		],

@@ -23,6 +23,7 @@ use OCP\AppFramework\OCSController;
 use OCA\OcrFlow\Service\FileExchange;
 use OCA\OcrFlow\Service\PendingResults;
 use OCP\Files\NotFoundException;
+use OCP\Files\NotPermittedException;
 use OCP\IConfig;
 use OCP\IRequest;
 use Psr\Log\LoggerInterface;
@@ -229,6 +230,10 @@ class QueueController extends OCSController
 			// the worker held the job. A 404 tells the worker the bytes have
 			// nowhere to go, so it closes the row instead of retrying.
 			return new DataResponse(['message' => 'file no longer exists'], Http::STATUS_NOT_FOUND);
+		} catch (NotPermittedException $exc) {
+			// Named permanent result: the helper logs the refusal and tells
+			// the worker not to retry bytes the folder will never accept.
+			return $this->resultWriteRefused($id, $exc);
 		} finally {
 			if (is_resource($body)) {
 				fclose($body);
@@ -365,6 +370,10 @@ class QueueController extends OCSController
 			// job ran. A 404 closes the job as "source gone" rather than retrying
 			// a write that can never land.
 			return new DataResponse(['message' => 'target folder no longer exists'], Http::STATUS_NOT_FOUND);
+		} catch (NotPermittedException $exc) {
+			// Named permanent result: the helper logs the refusal and tells
+			// the worker not to retry bytes the folder will never accept.
+			return $this->resultWriteRefused($id, $exc);
 		} catch (\InvalidArgumentException $exc) {
 			// Degraded result, by design: the worker asked for a name we refuse
 			// (a path, a traversal). The validation message is the answer, and
@@ -413,6 +422,25 @@ class QueueController extends OCSController
 			'file_id' => $stored['file_id'],
 			'etag' => $stored['etag'],
 		]);
+	}
+
+	/**
+	 * A write the app is not allowed to perform: name the permanent fix.
+	 *
+	 * A 403 would be read as a bad worker secret and a 422 as a malformed
+	 * request; both send the operator to the wrong place. 500 is the truthful
+	 * server-side refusal, and `error_result_write_failed` says the folder or
+	 * its ownership must be fixed before a rescan can land.
+	 */
+	private function resultWriteRefused(int $id, NotPermittedException $exc): DataResponse
+	{
+		$this->logger->error(
+			'ocrflow: job ' . $id . ' could not store the result: ' . $exc->getMessage()
+		);
+		return new DataResponse([
+			'message' => 'the result could not be saved',
+			'reason_code' => 'error_result_write_failed',
+		], Http::STATUS_INTERNAL_SERVER_ERROR);
 	}
 
 	/**
