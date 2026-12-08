@@ -634,6 +634,7 @@ class QueueClient:
             raise QueueProtocolError(
                 f"server error {response.status_code} storing job {job_id}",
                 status_code=response.status_code,
+                app_reason_code=self._reason_code(response),
             )
         return self._data(response)
 
@@ -702,6 +703,7 @@ class QueueClient:
             raise QueueProtocolError(
                 f"server error {response.status_code} storing job {job_id}",
                 status_code=response.status_code,
+                app_reason_code=self._reason_code(response),
             )
         return self._data(response)
 

@@ -3,6 +3,20 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.80 — 2026-12-08
+
+### Fixed
+
+- **A refused result write is named, and is not retried.** A permission
+  failure while creating or replacing the result PDF now returns
+  `error_result_write_failed` instead of an unlabelled 500. The row says
+  “Result not saved” with the real remedy; the worker no longer burns retries
+  on bytes the folder will never accept.
+- **A rejected worker secret is named as such.** The worker now reports
+  `error_worker_secret_rejected` instead of an unclassified error.
+
+App 0.1.80; worker 0.4.4.
+
 ## 0.1.79 — 2026-12-07
 
 ### Fixed
