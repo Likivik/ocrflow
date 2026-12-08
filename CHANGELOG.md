@@ -3,6 +3,19 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.81 — 2026-12-08
+
+### Fixed
+
+- **The settings sidebar icon follows the theme.** The two app icons were
+  swapped relative to Nextcloud's convention: the default icon was black and
+  the dark variant white. Nextcloud inverts the dark variant in dark mode, so
+  the section icon disappeared white-on-white in light mode and black-on-black
+  in dark mode. The default icon is now white for the primary-coloured app
+  menu, and the dark variant is black.
+
+App-only; worker stays 0.4.4.
+
 ## 0.1.80 — 2026-12-08
 
 ### Fixed
