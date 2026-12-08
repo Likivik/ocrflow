@@ -42,8 +42,9 @@ class PersonalSectionTest extends TestCase
 
     public function testIconIsTheDarkAppIcon(): void
     {
-        // Settings sections render on both themes; the dark icon is the one
-        // Nextcloud inverts, so pointing at app.svg here shows a black square.
+        // Settings sections render on both themes; Nextcloud inverts the dark
+        // icon in dark mode. app-dark.svg is black, app.svg is white for the
+        // primary-coloured app menu, so the section must keep pointing here.
         $this->assertSame('/apps/ocrflow/img/app-dark.svg', $this->section()->getIcon());
     }
 
