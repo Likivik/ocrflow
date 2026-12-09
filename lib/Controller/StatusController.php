@@ -132,6 +132,17 @@ class StatusController extends OCSController
 				}
 			}
 
+			if ($id === 'produced') {
+				// We wrote it; no engine bar applies. The facts are inherited
+				// from the source, and the writer's runtime version is not a
+				// reason to hide the file from the person counting it.
+				$rows = ProvenanceRows::collapse($report['produced_by_engine'] ?? [], '', 'produced|', static fn (): bool => true);
+				$count = 0;
+				foreach ($rows as $row) {
+					$count += (int) $row['count'];
+				}
+			}
+
 			if ($id === 'queue') {
 				$rows[] = \OCA\OcrFlow\Report\CategoryRow::of('queued', 'Waiting to be processed', $report['queue']['queued']);
 				$rows[] = \OCA\OcrFlow\Report\CategoryRow::of('claimed', 'Being processed right now', $report['queue']['claimed']);
@@ -153,17 +164,6 @@ class StatusController extends OCSController
 						$n,
 						$entry['text'] ?? '',
 					);
-				}
-				// Errors is every file we tried to read and could not — including
-				// the two kinds that never entered the pipeline, because they are
-				// errors of the same kind: the file cannot be read, and the user
-				// is the one who can fix it. Keeping them in a footnote below a
-				// total made them look like a rounding note.
-				if ($report['empty'] > 0) {
-					$rows[] = \OCA\OcrFlow\Report\CategoryRow::of('empty', 'Empty file', $report['empty'], 'This file has no content (0 bytes).');
-				}
-				if ($report['unreadable_format'] > 0) {
-					$rows[] = \OCA\OcrFlow\Report\CategoryRow::of('unreadable_format', 'Format we do not read', $report['unreadable_format'], 'This file type is not one the pipeline can read.');
 				}
 				$count = 0;
 				foreach ($rows as $row) {

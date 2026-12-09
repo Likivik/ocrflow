@@ -592,12 +592,12 @@ code=$(curl -s -o /tmp/ocrflow-resultfile -w '%{http_code}' -X POST -H 'OCS-APIR
 grep -q '"file_id"' /tmp/ocrflow-resultfile || fail "result-file response has no file_id"
 grep -q '"etag"' /tmp/ocrflow-resultfile || fail "result-file response has no etag"
 settle_reason=$(sql "SELECT reason FROM ${FILES} WHERE path LIKE '%/settled.pdf'")
-[ "$settle_reason" = "skip_ocred_by_ocrflow" ] \
-  || fail "the produced file's ledger row should be settled with skip_ocred_by_ocrflow, got '${settle_reason}'"
+[ "$settle_reason" = "skip_produced_by_ocrflow" ] \
+  || fail "the produced file's ledger row should be settled with skip_produced_by_ocrflow, got '${settle_reason}'"
 settle_engine=$(sql "SELECT engine || '|' || COALESCE(engine_api,'') || '|' || COALESCE(engine_runtime_name,'') || '|' || COALESCE(engine_runtime_version,'') || '|' || COALESCE(engine_model,'') FROM ${FILES} WHERE path LIKE '%/settled.pdf'")
 [ "$settle_engine" = "google|google.cloud.vision_v1|google-cloud-vision|3.15.0|" ] \
   || fail "the settle must record all provenance facts as written, got '${settle_engine}'"
-ok "write-back settled the produced file (google|google.cloud.vision_v1|google-cloud-vision|3.15.0, skip_ocred_by_ocrflow)"
+ok "write-back settled the produced file (google|google.cloud.vision_v1|google-cloud-vision|3.15.0, skip_produced_by_ocrflow)"
 
 # -- [real-db] tests 1+8+11: a settled row at the bar survives a purge and a
 # scan; a second scan of the unchanged archive inserts nothing -------------
@@ -895,6 +895,10 @@ echo "== outcomes: one reader, two doors"
 # The bar decides below.pdf's tab at read time; pin it so the fixture is
 # stable no matter what an earlier section moved it to.
 occ config:app:set ocrflow ocr_accepted_engines --value '{"google":"3.15.0"}' >/dev/null
+# below.pdf is a result file, so the app now settles it as produced. This
+# section needs a below-bar redo row, so give it the ordinary OCRed reason as
+# test data; provenance and the engine version stay exactly as recorded.
+sql "UPDATE ${FILES} SET reason = 'skip_ocred_by_ocrflow', status = 'skipped' WHERE path LIKE '%/below.pdf'" >/dev/null
 # The cap for the redo test is set BEFORE the first outcomes request, so a
 # cached app-config read cannot serve a stale default on the redo POST.
 occ config:app:set ocrflow attention_retry_cap --value 1 >/dev/null

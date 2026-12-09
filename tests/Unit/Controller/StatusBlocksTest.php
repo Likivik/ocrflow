@@ -84,6 +84,7 @@ class StatusBlocksTest extends TestCase
 				['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 1630],
 				['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => null, 'engine_model' => null, 'count' => 1012],
 			],
+			'produced_by_engine' => [],
 			'no_text_by_engine' => [
 				['engine' => 'google', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => null, 'engine_model' => null, 'count' => 15],
 			],
@@ -151,12 +152,12 @@ class StatusBlocksTest extends TestCase
 		}
 	}
 
-	public function testTheSixBlocksComeInPanelOrder(): void
+	public function testTheSevenBlocksComeInPanelOrder(): void
 	{
 		$blocks = $this->controller($this->liveReport())->index()->getData()['blocks'];
 
 		$this->assertSame(
-			['not_processed', 'queue', 'read', 'born_digital', 'image', 'error'],
+			['not_processed', 'queue', 'read', 'produced', 'born_digital', 'image', 'error'],
 			array_column($blocks, 'id'),
 		);
 		$this->assertSame('Not processed yet', $blocks[0]['label']);
@@ -230,7 +231,7 @@ class StatusBlocksTest extends TestCase
 
 	public function testTheErrorBlockIsLabelledWithTheAppsOwnSentence(): void
 	{
-		$error = $this->controller($this->liveReport())->index()->getData()['blocks'][5];
+		$error = $this->controller($this->liveReport())->index()->getData()['blocks'][6];
 
 		$this->assertSame('Damaged file', $error['rows'][0]['label']);
 		$this->assertSame('This file is damaged and cannot be read.', $error['rows'][0]['title']);
@@ -240,24 +241,45 @@ class StatusBlocksTest extends TestCase
 	{
 		$blocks = $this->controller($this->liveReport())->index()->getData()['blocks'];
 
-		$this->assertSame(2512, $blocks[3]['count']);
-		$this->assertSame([], $blocks[3]['rows'], 'a fact about the file has no causes to list');
-		$this->assertSame(1908, $blocks[4]['count']);
+		$this->assertSame(2512, $blocks[4]['count']);
+		$this->assertSame([], $blocks[4]['rows'], 'a fact about the file has no causes to list');
+		$this->assertSame(1908, $blocks[5]['count']);
 	}
 
-	public function testErrorsCountEverythingWeCannotReadIncludingWhatNeverEntered(): void
+	public function testProducedIsItsOwnBlockWithAReaderLabel(): void
 	{
-		// The user's question was "Can't read 5 — and then two files outside the
-		// set in a footnote". All of it is the same sentence to them: these
-		// files cannot be read, and they are the ones who can fix it.
-		$error = $this->controller($this->liveReport())->index()->getData()['blocks'][5];
+		$report = $this->liveReport();
+		$report['produced_by_engine'] = [[
+			'engine' => 'google',
+			'engine_api' => 'google.cloud.vision_v1',
+			'engine_runtime_name' => 'google-cloud-vision',
+			'engine_runtime_version' => '3.16.0',
+			'engine_model' => null,
+			'count' => 1,
+		]];
 
-		$this->assertSame(12, $error['count'], '5 damaged + 5 empty + 2 unsupported');
-		$this->assertSame(12, array_sum(array_column($error['rows'], 'count')), 'the rows add up to the block');
-		$this->assertSame(
-			['Damaged file', 'Empty file', 'Format we do not read'],
-			array_column($error['rows'], 'label'),
-		);
+		$produced = $this->controller($report)->index()->getData()['blocks'][3];
+
+		$this->assertSame('Produced by OcrFlow', $produced['label']);
+		$this->assertSame(1, $produced['count']);
+		$this->assertSame('Google Cloud Vision', $produced['rows'][0]['label']);
+	}
+
+	public function testUnreadableFormatsAreNotErrors(): void
+	{
+		$error = $this->controller($this->liveReport())->index()->getData()['blocks'][6];
+
+		$this->assertSame(5, $error['count'], 'only the five damaged files are unreadable');
+		$this->assertSame(['Damaged file'], array_column($error['rows'], 'label'));
+	}
+
+	public function testErrorsCountOnlyCodesThatMeanCannotRead(): void
+	{
+		$error = $this->controller($this->liveReport())->index()->getData()['blocks'][6];
+
+		$this->assertSame(5, $error['count'], 'empty files and TIFFs are not part of the processable total');
+		$this->assertSame(5, array_sum(array_column($error['rows'], 'count')), 'the rows add up to the block');
+		$this->assertSame(['Damaged file'], array_column($error['rows'], 'label'));
 	}
 
 	public function testThereIsNoFootnoteLeftToExplainAwayTheMissingTwo(): void

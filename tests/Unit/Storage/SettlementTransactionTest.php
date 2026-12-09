@@ -119,6 +119,48 @@ class SettlementTransactionTest extends TestCase
 		return new SettlementService($db, $jobs, $ledger, $retryPolicy, $this->createMock(LoggerInterface::class), new StageEvents($retryPolicy, $this->createMock(LoggerInterface::class)));
 	}
 
+	public function testAProducedResultInheritsItsSourceReadersFacts(): void
+	{
+		$sets = [];
+		$db = $this->db($sets, $begin, $commit, $rollback);
+		$ledger = $this->createMock(Ledger::class);
+		$ledger->method('provenanceFor')->with(11)->willReturn([
+			'engine' => 'google',
+			'engine_api' => 'google.cloud.vision_v1',
+			'engine_runtime_name' => 'google-cloud-vision',
+			'engine_runtime_version' => '3.16.0',
+			'engine_model' => null,
+		]);
+
+		$written = [];
+		$ledger->method('writeLedger')->willReturnCallback(static function (...$args) use (&$written): void {
+			$written = $args;
+		});
+
+		$settlement = $this->settlement($db, $this->job(1), $ledger);
+		$settlement->settleProduced(
+			10,
+			'/alice/files/out.pdf',
+			100,
+			'e2',
+			null,
+			null,
+			null,
+			null,
+			null,
+			'sha',
+			123,
+			11,
+			true,
+			'0.5',
+		);
+
+		$this->assertContains('skip_produced_by_ocrflow', $written, 'we wrote it, we did not read it');
+		$this->assertContains('google', $written, 'the source engine is inherited');
+		$this->assertContains('3.16.0', $written, 'the source runtime version is inherited');
+		$this->assertContains('0.5', $written, 'the writer stamp is the produced row\'s own');
+	}
+
 	public function testAFullSettleIsOneCommit(): void
 	{
 		$sets = [];

@@ -74,6 +74,12 @@ class OutcomeCatalog
 			'short' => 'No text found',
 			'actor' => 'nobody',
 		],
+		'skip_produced_by_ocrflow' => [
+			'verdict' => 'nothing_to_do',
+			'text' => 'OcrFlow wrote this PDF from another file; it needs no OCR.',
+			'short' => 'Produced by OcrFlow',
+			'actor' => 'nobody',
+		],
 		'error_provider_unsupported_file' => [
 			'verdict' => 'nothing_to_do',
 			'text' => 'This file type is not supported.',
@@ -297,6 +303,7 @@ class OutcomeCatalog
 		'skip_classifier_says_photo' => 'image',
 		'skip_ocred_by_ocrflow' => 'read',
 		'skip_ocred_by_ocrflow_found_nothing' => 'read',
+		'skip_produced_by_ocrflow' => 'produced',
 		'skip_file_type_unsupported' => 'error',
 	];
 

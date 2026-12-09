@@ -66,7 +66,7 @@ class Ledger
 		$qb->select('engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model')->from(self::FILES)
 			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->in('reason', $qb->createNamedParameter(
-				$this->retryPolicy->spellingsOf('skip_ocred_by_ocrflow'),
+				array_merge($this->retryPolicy->spellingsOf('skip_ocred_by_ocrflow'), ['skip_produced_by_ocrflow']),
 				IQueryBuilder::PARAM_STR_ARRAY,
 			)))
 			->andWhere($this->etagPredicate($qb, $etag))
@@ -454,6 +454,39 @@ class Ledger
 		];
 	}
 
+	/**
+	 * The five engine facts a finished source recorded, if any.
+	 *
+	 * A result file is written by us, not read by an engine, but it inherits
+	 * the provenance of the source it was made from. Only recorded values
+	 * come back; empty and missing are both null.
+	 *
+	 * @return array{engine: ?string, engine_api: ?string, engine_runtime_name: ?string, engine_runtime_version: ?string, engine_model: ?string}
+	 */
+	public function provenanceFor(int $fileId): array
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model')
+			->from(self::FILES)
+			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
+			->setMaxResults(1);
+		$row = $qb->executeQuery()->fetch();
+
+		$fact = static fn (string $key): ?string => (
+			is_array($row) && isset($row[$key]) && is_string($row[$key]) && $row[$key] !== ''
+				? $row[$key]
+				: null
+		);
+
+		return [
+			'engine' => $fact('engine'),
+			'engine_api' => $fact('engine_api'),
+			'engine_runtime_name' => $fact('engine_runtime_name'),
+			'engine_runtime_version' => $fact('engine_runtime_version'),
+			'engine_model' => $fact('engine_model'),
+		];
+	}
+
 	public function writeLedger(
 		int $fileId,
 		string $path,
@@ -501,15 +534,10 @@ class Ledger
 		}
 
 		// A finish that carries no reason code must not erase the verdict the
-		// write already recorded. This is independent of the etag rule above:
-		// when the finish's etag equals the row's (our own write's etag), that
-		// block does not run, and the row would lose its reason — a settled file
-		// becomes an unexplained row the outcomes reader can only class as done.
-		// Unconditional on the spelling: a finish with no reason code simply
-		// does not get to erase one. Dropping the `in_array` guard also removes
-		// the dependency on how the policy spells a canonical code — that
-		// dependency is what let this slip through the first time.
-		if ($exists && !$settle && $reason === null
+		// write already recorded — except on a success. A file that now reads
+		// is done; keeping `error_app_answered_5xx` from an earlier attempt
+		// leaves a live error on a file the app just read.
+		if ($exists && !$settle && $reason === null && $status !== 'done'
 			&& is_string($existing['reason'] ?? null)
 			&& $existing['reason'] !== ''
 		) {

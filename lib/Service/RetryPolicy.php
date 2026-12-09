@@ -232,6 +232,7 @@ final class RetryPolicy
 		'not_processed' => 'Not processed yet',
 		'queue' => 'In the queue',
 		'read' => 'OCRed by OcrFlow',
+		'produced' => 'Produced by OcrFlow',
 		'born_digital' => 'Born digital',
 		'image' => 'Classified as image',
 		'error' => 'Can\'t read',
