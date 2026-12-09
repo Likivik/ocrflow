@@ -3,6 +3,22 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.82 — 2026-12-10
+
+### Fixed
+
+- **A PDF OcrFlow writes is counted and described as its own output.** It no
+  longer appears as a second read by the OCR engine, and it gets the full
+  provenance of the file it came from.
+- **A later success clears a stale app-server error.** A file that now reads is
+  no longer listed as broken.
+- **The panel is an exact partition of the files OcrFlow can process.** Empty
+  files and unsupported TIFFs no longer distort the error count.
+- **An empty file reaches the attention list.** It offers Delete only, because
+  there is nothing to retry.
+
+App-only; worker stays 0.4.4.
+
 ## 0.1.81 — 2026-12-08
 
 ### Fixed
