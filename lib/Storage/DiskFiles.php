@@ -127,6 +127,63 @@ class DiskFiles
 	}
 
 	/**
+	 * Zero-byte files in the caller's live tree, newest first.
+	 *
+	 * The panel denominator excludes them, so they have no other door onto
+	 * the personal list; this is a file fact, not a job.
+	 *
+	 * @return array{rows: list<array{file_id: int, path: string, mtime: int}>, total: int}
+	 */
+	public function emptyRows(string $uid, int $limit, int $offset = 0, ?string $search = null): array
+	{
+		$limit = max(1, $limit);
+		$offset = max(0, $offset);
+
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('f.fileid', 'f.path', 'f.size', 'f.mtime')
+			->from('filecache', 'f');
+		$this->constrain($qb, $uid);
+		$this->emptyOnly($qb);
+		$this->searchOnly($qb, $search);
+		$qb->orderBy('f.mtime', 'DESC')
+			->addOrderBy('f.fileid', 'DESC')
+			->setMaxResults($limit)
+			->setFirstResult($offset);
+
+		$rows = [];
+		foreach ($qb->executeQuery()->fetchAll() as $row) {
+			$rows[] = [
+				'file_id' => (int) $row['fileid'],
+				'path' => (string) $row['path'],
+				'mtime' => (int) $row['mtime'],
+			];
+		}
+
+		$count = $this->db->getQueryBuilder();
+		$count->selectAlias($count->func()->count('*'), 'n')->from('filecache', 'f');
+		$this->constrain($count, $uid);
+		$this->emptyOnly($count);
+		$this->searchOnly($count, $search);
+
+		return ['rows' => $rows, 'total' => (int) $count->executeQuery()->fetchOne()];
+	}
+
+	/**
+	 * The same substring rule the two worklist queries use.
+	 */
+	private function searchOnly(IQueryBuilder $qb, ?string $search): void
+	{
+		$search = trim((string) $search);
+		if ($search === '') {
+			return;
+		}
+		$qb->andWhere($qb->expr()->like(
+			'f.path',
+			$qb->createNamedParameter('%' . $this->db->escapeLikeParameter($search) . '%'),
+		));
+	}
+
+	/**
 	 * @param callable(IQueryBuilder, string): void $scope
 	 */
 	private function count(string $uid, callable $scope): int

@@ -87,6 +87,7 @@ class PanelReport
 	{
 		$byCode = [];
 		$read = [];
+		$produced = [];
 		$noText = [];
 		$settledFiles = 0;
 
@@ -118,6 +119,12 @@ class PanelReport
 			if ($code === '' || $code === 'skip_ocred_by_ocrflow') {
 				$read[$engineKey] = ($read[$engineKey] ?? 0) + $group['count'];
 			}
+			// A produced PDF is ours, but we did not read it. Keeping it in
+			// `read` double-counts the source image and invents a reader row
+			// with no runtime facts.
+			if ($code === 'skip_produced_by_ocrflow') {
+				$produced[$engineKey] = ($produced[$engineKey] ?? 0) + $group['count'];
+			}
 			// "No text" is named by the reader that looked. Keep every
 			// recorded fact: the panel collapses versions at display time,
 			// and a legacy path must not throw the facts away first.
@@ -139,6 +146,7 @@ class PanelReport
 			'queue' => $queue,
 			'by_code' => $byCode,
 			'read_by_engine' => self::engineSplit($read),
+			'produced_by_engine' => self::engineSplit($produced),
 			'no_text_by_engine' => self::engineSplit($noText),
 		];
 	}

@@ -27,7 +27,7 @@ class OutcomeCatalogTest extends TestCase
 	public function testEveryCodeHasAShortFormThatIsARowLabel(): void
 	{
 		$codes = OutcomeCatalog::codes();
-		$this->assertCount(38, $codes, 'the vocabulary is the list this test promises over');
+		$this->assertCount(39, $codes, 'the vocabulary is the list this test promises over');
 
 		foreach ($codes as $code) {
 			$entry = OutcomeCatalog::entry($code);
@@ -84,6 +84,16 @@ class OutcomeCatalogTest extends TestCase
 		// No code means a `done` row: the file was read. Claiming "not
 		// processed" for it would be a lie in the one place that must not lie.
 		$this->assertSame('read', OutcomeCatalog::for(null)['block']);
+	}
+
+	public function testAProducedFileIsItsOwnVerdict(): void
+	{
+		$row = OutcomeCatalog::for('skip_produced_by_ocrflow');
+
+		$this->assertSame('nothing_to_do', $row['verdict']);
+		$this->assertSame('produced', $row['block']);
+		$this->assertSame('Produced by OcrFlow', $row['label']);
+		$this->assertSame('OcrFlow wrote this PDF from another file; it needs no OCR.', $row['sentence']);
 	}
 
 	public function testProvenanceLabelsEveryRecordedFact(): void

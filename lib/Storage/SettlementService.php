@@ -215,7 +215,21 @@ class SettlementService
 		?string $engineModel,
 		?string $sha256 = null,
 		?int $mtime = null,
+		?int $sourceFileId = null,
+		bool $produced = false,
+		?string $stampVersion = null,
 	): void {
+		// A result file carries no request facts, but its source row does.
+		// Copy only what the source actually recorded; never invent a reader.
+		if ($sourceFileId !== null) {
+			$source = $this->ledger->provenanceFor($sourceFileId);
+			$engine ??= $source['engine'] ?? null;
+			$engineApi ??= $source['engine_api'] ?? null;
+			$engineRuntimeName ??= $source['engine_runtime_name'] ?? null;
+			$engineRuntimeVersion ??= $source['engine_runtime_version'] ?? null;
+			$engineModel ??= $source['engine_model'] ?? null;
+		}
+
 		// `settle: true` — these facts describe the bytes ON DISK now, and the
 		// hash is the identity the enqueue check trusts when the lock's own
 		// etag bump has moved the file past the etag recorded here.
@@ -225,13 +239,13 @@ class SettlementService
 			$size,
 			$etag,
 			self::STATUS_SKIPPED,
-			'skip_ocred_by_ocrflow',
+			$produced ? 'skip_produced_by_ocrflow' : 'skip_ocred_by_ocrflow',
 			$engine,
 			$engineApi,
 			$engineRuntimeName,
 			$engineRuntimeVersion,
 			$engineModel,
-			null,
+			$stampVersion,
 			settledSha256: $sha256,
 			// NOT under our lock's etag churn: this row describes a file the run
 			// created, and nothing locked it. The flag exists for sources whose

@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\OcrFlow\Service;
 
 use OCA\OcrFlow\Storage\JobStore;
+use OCA\OcrFlow\Storage\DiskFiles;
 use OCP\Files\Config\IUserMountCache;
 use OCP\Files\IRootFolder;
 use OCP\Files\NotFoundException;
@@ -59,6 +60,9 @@ class Mine
 		// The rows that put a file on the worklist. Deleting the file must
 		// delete them too, or the row survives the action that removed it.
 		private ?JobStore $jobs = null,
+		// Disk facts the ledger cannot know: a zero-byte source has no job,
+		// so it would never reach the attention list through either query.
+		private ?DiskFiles $diskFiles = null,
 	) {
 	}
 
@@ -89,10 +93,35 @@ class Mine
 
 		$jobRows = [];
 		$jobResult = $this->attention->list($span, 0, null, RetryPolicy::VERDICT_ACTIONABLE, $prefix, $search);
+		$jobFileIds = [];
 		foreach ($jobResult['rows'] as $row) {
 			// Actionable, not needs_fix: the list must contain the rows a retry
 			// can help, or the Retry button has nowhere to appear.
 			$jobRows[] = $this->row($row, 'job', $this->policy()->isRetryable((string) ($row['code'] ?? '')));
+			$jobFileIds[(int) ($row['file_id'] ?? 0)] = true;
+		}
+
+		// A zero-byte file never enters the queue, so it has no job row to
+		// carry it onto this list. The file fact is the row; Delete works on
+		// the file id, and Retry has nothing to retry.
+		$emptyTotal = 0;
+		if ($this->diskFiles !== null && $bucket !== 'redo') {
+			$empty = $this->diskFiles->emptyRows($uid, $span, 0, $search);
+			$emptyTotal = (int) $empty['total'];
+			foreach ($empty['rows'] as $row) {
+				$fileId = (int) $row['file_id'];
+				if (isset($jobFileIds[$fileId])) {
+					continue;
+				}
+				$jobRows[] = $this->row([
+					'id' => $fileId,
+					'file_id' => $fileId,
+					'path' => (string) $row['path'],
+					'code' => 'error_source_file_zero_bytes',
+					'text' => 'This file has no content (0 bytes).',
+					'finished_at' => (int) $row['mtime'],
+				], 'file', false);
+			}
 		}
 
 		$redoRows = [];
@@ -109,7 +138,7 @@ class Mine
 		// dropped is exactly the two-doors disease this replaces.
 		$page = self::page(
 			$jobRows,
-			(int) $jobResult['total'],
+			(int) $jobResult['total'] + $emptyTotal,
 			$redoRows,
 			(int) $redoResult['total'],
 			$bucket,

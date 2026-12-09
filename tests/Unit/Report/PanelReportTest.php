@@ -93,6 +93,24 @@ class PanelReportTest extends TestCase
 		$this->assertSame(2, $report['unreadable_format'], 'so is unreadable');
 	}
 
+	public function testProducedFilesAreTheirOwnGroup(): void
+	{
+		$report = $this->report(10, [
+			['reason' => 'skip_ocred_by_ocrflow', 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'count' => 2],
+			['reason' => 'skip_produced_by_ocrflow', 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'count' => 1],
+		]);
+
+		$this->assertSame(2, array_sum(array_column($report['read_by_engine'], 'count')), 'a produced PDF is not a read');
+		$this->assertSame([[
+			'engine' => 'google',
+			'engine_api' => null,
+			'engine_runtime_name' => null,
+			'engine_runtime_version' => '3.16.0',
+			'engine_model' => null,
+			'count' => 1,
+		]], $report['produced_by_engine']);
+	}
+
 	public function testReadRowsAreSplitByEngineAndVersionLargestFirst(): void
 	{
 		$report = $this->report(10, [

@@ -272,6 +272,7 @@ class QueueController extends OCSController
 					$this->engineModel(),
 					isset($written['sha256']) ? (string) $written['sha256'] : null,
 					isset($written['mtime']) ? (int) $written['mtime'] : null,
+					stampVersion: $this->nullableString('stamp_version'),
 				);
 			} catch (\Throwable $e) {
 				$this->logger->warning('ocrflow: job ' . $id . ' wrote back but the ledger settle failed: ' . $e->getMessage());
@@ -403,6 +404,11 @@ class QueueController extends OCSController
 				$this->nullableString('engine_runtime_name'),
 				$this->engineRuntimeVersion(),
 				$this->engineModel(),
+				null,
+				null,
+				$job->getFileId(),
+				true,
+				$this->nullableString('stamp_version'),
 			);
 		} catch (\Throwable $e) {
 			$this->logger->warning('ocrflow: job ' . $id . ' stored a result file but the ledger settle failed: ' . $e->getMessage());
