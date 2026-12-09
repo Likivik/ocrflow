@@ -85,7 +85,18 @@
 		"Damaged": "Повреждённые",
 		"Empty": "Пустые",
 		"Failed": "С ошибкой",
-		"To decide": "На решение"
+		"To decide": "На решение",
+		"Needs attention": "Требуют внимания",
+		"Not processed yet": "Ещё не обработаны",
+		"Processed": "Обработаны",
+		"Simple view": "Простой вид",
+		"Detailed view": "Подробный вид",
+		"Group by": "Группировать по",
+		"Outcome": "Результат",
+		"How it was handled": "Как обработано",
+		"Source": "Источник",
+		"Folder": "Папка",
+		"Reader": "Распознаватель"
 	},
 	"pluralForm": "nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 || n%100>14) ? 1 : 2);"
 }

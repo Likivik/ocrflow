@@ -3,6 +3,26 @@
 Newest first. Dates are the day the change landed on `main`, not the day it was
 written.
 
+## 0.1.83 — 2026-12-10
+
+### Changed
+
+- **The panel opens on three states, not six reasons.** Needs attention, Not
+  processed yet, and Processed are computed on the server and add up to the
+  total.
+- **The detailed view groups one dimension at a time.** Outcome, how the file
+  was handled, source, folder, or reader — every grouping is a partition.
+- **File-history labels say what the file is.** A PDF we OCRed, an image-to-PDF
+  we produced, and a born-digital PDF are three different histories.
+
+### Added
+
+- **`occ ocrflow:backfill:produced`** relabels the 592 live historical
+  image-to-PDF outputs; a dry run reports the 3 rows whose PDF is gone and
+  leaves them alone.
+
+App-only; worker stays 0.4.4.
+
 ## 0.1.82 — 2026-12-10
 
 ### Fixed

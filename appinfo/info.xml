@@ -24,7 +24,7 @@ Behaviour worth knowing:
 * Fail closed. If the classifier cannot decide whether a file is a scan, the job
   errors and the file is left untouched.
 	]]></description>
-	<version>0.1.82</version>
+	<version>0.1.83</version>
 	<licence>AGPL-3.0-or-later</licence>
 	<author mail="likivik@likivik.com" homepage="https://likivik.com">Likivik</author>
 	<namespace>OcrFlow</namespace>
@@ -56,6 +56,7 @@ Behaviour worth knowing:
 		<command>OCA\OcrFlow\Command\Slots</command>
 		<command>OCA\OcrFlow\Command\LedgerCheck</command>
 		<command>OCA\OcrFlow\Command\ReportCheck</command>
+		<command>OCA\OcrFlow\Command\BackfillProduced</command>
 	</commands>
 	<settings>
 		<!-- Schema order inside <settings>: admin, admin-section, personal,

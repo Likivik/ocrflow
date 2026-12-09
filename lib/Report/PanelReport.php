@@ -89,6 +89,8 @@ class PanelReport
 		$read = [];
 		$produced = [];
 		$noText = [];
+		$byEngine = [];
+		$byFolder = [];
 		$settledFiles = 0;
 
 		foreach ($settled as $group) {
@@ -116,6 +118,30 @@ class PanelReport
 				$group['engine_runtime_version'] ?? null,
 				$group['engine_model'] ?? null,
 			);
+			$engine = isset($group['engine']) && $group['engine'] !== '' ? (string) $group['engine'] : null;
+			$count = (int) $group['count'];
+			$codeKey = $code;
+			$engineRowKey = $engineKey . "\x1f" . $codeKey;
+			$byEngine[$engineRowKey] ??= [
+				'engine' => $engine,
+				'engine_api' => isset($group['engine_api']) && $group['engine_api'] !== '' ? (string) $group['engine_api'] : null,
+				'engine_runtime_name' => isset($group['engine_runtime_name']) && $group['engine_runtime_name'] !== '' ? (string) $group['engine_runtime_name'] : null,
+				'engine_runtime_version' => isset($group['engine_runtime_version']) && $group['engine_runtime_version'] !== '' ? (string) $group['engine_runtime_version'] : null,
+				'engine_model' => isset($group['engine_model']) && $group['engine_model'] !== '' ? (string) $group['engine_model'] : null,
+				'code' => $codeKey === '' ? null : $codeKey,
+				'count' => 0,
+			];
+			$byEngine[$engineRowKey]['count'] += $count;
+
+			$folder = self::folderOf(isset($group['path']) ? (string) $group['path'] : null);
+			$folderRowKey = $folder . "\x1f" . $codeKey;
+			$byFolder[$folderRowKey] ??= [
+				'folder' => $folder,
+				'code' => $codeKey === '' ? null : $codeKey,
+				'count' => 0,
+			];
+			$byFolder[$folderRowKey]['count'] += $count;
+
 			if ($code === '' || $code === 'skip_ocred_by_ocrflow') {
 				$read[$engineKey] = ($read[$engineKey] ?? 0) + $group['count'];
 			}
@@ -145,10 +171,37 @@ class PanelReport
 			'unreadable_format' => $unreadable,
 			'queue' => $queue,
 			'by_code' => $byCode,
+			'by_engine' => self::sortedRows($byEngine),
+			'by_folder' => self::sortedRows($byFolder),
 			'read_by_engine' => self::engineSplit($read),
 			'produced_by_engine' => self::engineSplit($produced),
 			'no_text_by_engine' => self::engineSplit($noText),
 		];
+	}
+
+	/**
+	 * @param array<string, array<string, mixed>> $rows
+	 * @return list<array<string, mixed>>
+	 */
+	private static function sortedRows(array $rows): array
+	{
+		$out = array_values($rows);
+		usort($out, static fn (array $a, array $b): int => ($b['count'] <=> $a['count'])
+			?: ((string) ($a['folder'] ?? $a['engine'] ?? '') <=> (string) ($b['folder'] ?? $b['engine'] ?? ''))
+			?: ((string) ($a['engine_model'] ?? '') <=> (string) ($b['engine_model'] ?? ''))
+			?: ((string) ($a['code'] ?? '') <=> (string) ($b['code'] ?? '')));
+		return $out;
+	}
+
+	private static function folderOf(?string $path): string
+	{
+		if ($path === null || $path === '') {
+			return '(root)';
+		}
+		$relative = preg_replace('#^/?[^/]+/files/#', '', $path, 1) ?? $path;
+		$relative = ltrim($relative, '/');
+		$dir = dirname($relative);
+		return $dir === '.' || $dir === '' ? '(root)' : $dir;
 	}
 
 	/**
@@ -199,7 +252,7 @@ class PanelReport
 
 		foreach ($chunks as $chunk) {
 			$qb = $this->db->getQueryBuilder();
-			$qb->select('l.status', 'l.reason', 'l.engine', 'l.engine_api', 'l.engine_runtime_name', 'l.engine_runtime_version', 'l.engine_model')
+			$qb->select('l.status', 'l.reason', 'l.engine', 'l.engine_api', 'l.engine_runtime_name', 'l.engine_runtime_version', 'l.engine_model', 'l.path')
 				->selectAlias($qb->func()->count('*'), 'n')
 				->from(self::FILES, 'l')
 				->innerJoin('l', 'filecache', 'f', $qb->expr()->eq('f.fileid', 'l.file_id'));
@@ -208,7 +261,7 @@ class PanelReport
 			if ($chunk !== []) {
 				$qb->andWhere($qb->expr()->notIn('l.file_id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
 			}
-			$qb->groupBy('l.status', 'l.reason', 'l.engine', 'l.engine_api', 'l.engine_runtime_name', 'l.engine_runtime_version', 'l.engine_model');
+			$qb->groupBy('l.status', 'l.reason', 'l.engine', 'l.engine_api', 'l.engine_runtime_name', 'l.engine_runtime_version', 'l.engine_model', 'l.path');
 
 			foreach ($qb->executeQuery()->fetchAll() as $row) {
 				$provenanceKey = OutcomeCatalog::provenanceKey(
@@ -221,10 +274,11 @@ class PanelReport
 				// Status is part of the group: a done row and an error row with
 				// the same empty reason are different verdicts and must not be
 				// merged into whichever status the query returned first.
-				$key = ((string) $row['status']) . "\x1f" . ($row['reason'] ?? '') . "\x1f" . $provenanceKey;
+				$key = ((string) $row['status']) . "\x1f" . ($row['reason'] ?? '') . "\x1f" . $provenanceKey . "\x1f" . ($row['path'] ?? '');
 				$groups[$key] ??= [
 					'status' => (string) $row['status'],
 					'reason' => $row['reason'] === null ? null : (string) $row['reason'],
+					'path' => $row['path'] === null ? null : (string) $row['path'],
 					'engine' => $row['engine'] === null ? null : (string) $row['engine'],
 					'engine_api' => $row['engine_api'] === null ? null : (string) $row['engine_api'],
 					'engine_runtime_name' => $row['engine_runtime_name'] === null ? null : (string) $row['engine_runtime_name'],

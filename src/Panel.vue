@@ -137,14 +137,60 @@
 			:buttons="deleteButtons"
 			@closing="deleteTarget = null" />
 
+		<section class="ocrflow-panel__summary" aria-label="Library summary">
+			<div class="ocrflow-panel__summary-card ocrflow-panel__summary-card--error">
+				<span class="ocrflow-panel__summary-count">{{ summary.attention }}</span>
+				<span class="ocrflow-panel__summary-label">{{ t('Needs attention') }}</span>
+			</div>
+			<div class="ocrflow-panel__summary-card">
+				<span class="ocrflow-panel__summary-count">{{ summary.not_processed }}</span>
+				<span class="ocrflow-panel__summary-label">{{ t('Not processed yet') }}</span>
+			</div>
+			<div class="ocrflow-panel__summary-card">
+				<span class="ocrflow-panel__summary-count">{{ summary.processed }}</span>
+				<span class="ocrflow-panel__summary-label">{{ t('Processed') }}</span>
+			</div>
+		</section>
+
 		<h3 class="ocrflow-panel__heading">
 			{{ t('Queue') }}
 		</h3>
-		<!-- The report: six blocks, each with the rows that add up to it.
+		<div class="ocrflow-panel__view-controls">
+			<NcButton variant="tertiary" @click="detailOpen = !detailOpen">
+				{{ detailOpen ? t('Simple view') : t('Detailed view') }}
+			</NcButton>
+			<label v-if="detailOpen" class="ocrflow-panel__group">
+				<span>{{ t('Group by') }}</span>
+				<select v-model="groupBy">
+					<option v-for="option in groupOptions" :key="option.id" :value="option.id">
+						{{ option.label }}
+					</option>
+				</select>
+			</label>
+		</div>
+
+		<div v-if="detailOpen" class="ocrflow-panel__detail">
+			<div v-for="row in detailRows" :key="row.id" class="ocrflow-panel__detail-row">
+				<div class="ocrflow-panel__detail-head">
+					<span>{{ t(row.label) }}</span>
+					<span class="ocrflow-panel__count">{{ row.count }}</span>
+				</div>
+				<div v-if="row.children && row.children.length" class="ocrflow-panel__detail-children">
+					<span v-for="(child, index) in row.children" :key="index">
+						{{ t(child.label) }} {{ child.count }}
+					</span>
+				</div>
+			</div>
+			<p v-if="!detailRows.length" class="ocrflow-panel__empty">
+				{{ t('Nothing has been queued yet.') }}
+			</p>
+		</div>
+
+		<!-- The simple view: six blocks, each with the rows that add up to it.
 		     Everything comes from the server as-is — the panel never decides what
 		     a number means. -->
 		<section
-			v-for="block in blocks"
+			v-for="block in visibleBlocks"
 			:key="block.id"
 			:class="['ocrflow-panel__block', block.id === 'error' ? 'ocrflow-panel__block--error' : '']">
 			<h4 class="ocrflow-panel__block-heading">
@@ -266,6 +312,10 @@ export default {
 			pollTimer: null,
 			counts: {},
 			blocks: [],
+			summary: { attention: 0, not_processed: 0, processed: 0 },
+			views: { outcome: [], how: [], source: [], folder: [], engine: [] },
+			detailOpen: false,
+			groupBy: 'outcome',
 			folder: '',
 			busy: false,
 			error: '',
@@ -321,6 +371,21 @@ export default {
 		}
 	},
 	computed: {
+		detailRows() {
+			return this.views[this.groupBy] ?? []
+		},
+		visibleBlocks() {
+			return this.detailOpen ? [] : this.blocks
+		},
+		groupOptions() {
+			return [
+				{ id: 'outcome', label: this.t('Outcome') },
+				{ id: 'how', label: this.t('How it was handled') },
+				{ id: 'source', label: this.t('Source') },
+				{ id: 'folder', label: this.t('Folder') },
+				{ id: 'engine', label: this.t('Reader') },
+			]
+		},
 		// Whatever the queue reports, rendered as-is: hardcoding the status list
 		// here would silently drop a new state ("claimed" was added that way).
 		filterChips() {
@@ -799,6 +864,8 @@ export default {
 			// the app already writes for its code. Server-side so the
 			// reader here stays dumb, and so a new reason needs no release.
 			this.blocks = data?.ocs?.data?.blocks ?? []
+			this.summary = data?.ocs?.data?.summary ?? this.summary
+			this.views = data?.ocs?.data?.views ?? this.views
 			const process = data?.ocs?.data?.process
 			if (process) {
 				this.processInfo = { ...this.processInfo, ...process }
@@ -1113,6 +1180,80 @@ export default {
 .ocrflow-panel__bulk-count{
 	font-weight: bold;
 	font-variant-numeric: tabular-nums;
+}
+
+/* --- the three numbers and the detailed grouping -------------------------- */
+.ocrflow-panel__summary{
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+	gap: calc(var(--default-grid-baseline, 4px) * 3);
+	margin-top: calc(var(--default-grid-baseline, 4px) * 4);
+}
+
+.ocrflow-panel__summary-card{
+	display: flex;
+	flex-direction: column;
+	gap: var(--default-grid-baseline, 4px);
+	padding: calc(var(--default-grid-baseline, 4px) * 4);
+	border-radius: var(--border-radius-large, 8px);
+	background: var(--color-background-hover);
+}
+
+.ocrflow-panel__summary-card--error{
+	background: var(--color-error-hover, var(--color-background-hover));
+}
+
+.ocrflow-panel__summary-count{
+	font-size: 1.6rem;
+	font-weight: 700;
+	line-height: 1;
+}
+
+.ocrflow-panel__summary-label{
+	color: var(--color-text-maxcontrast);
+}
+
+.ocrflow-panel__view-controls{
+	display: flex;
+	align-items: center;
+	gap: calc(var(--default-grid-baseline, 4px) * 3);
+	flex-wrap: wrap;
+	margin-bottom: calc(var(--default-grid-baseline, 4px) * 3);
+}
+
+.ocrflow-panel__group{
+	display: flex;
+	align-items: center;
+	gap: var(--default-grid-baseline, 4px);
+	color: var(--color-text-maxcontrast);
+}
+
+.ocrflow-panel__detail{
+	display: flex;
+	flex-direction: column;
+	gap: calc(var(--default-grid-baseline, 4px) * 2);
+}
+
+.ocrflow-panel__detail-row{
+	padding: calc(var(--default-grid-baseline, 4px) * 3);
+	border-radius: var(--border-radius-large, 8px);
+	background: var(--color-background-hover);
+}
+
+.ocrflow-panel__detail-head{
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: calc(var(--default-grid-baseline, 4px) * 2);
+}
+
+.ocrflow-panel__detail-children{
+	display: flex;
+	flex-wrap: wrap;
+	gap: calc(var(--default-grid-baseline, 4px) * 2);
+	margin-top: var(--default-grid-baseline, 4px);
+	color: var(--color-text-maxcontrast);
+	font-size: 0.9em;
 }
 
 /* --- the report: six blocks of files ------------------------------------- */
