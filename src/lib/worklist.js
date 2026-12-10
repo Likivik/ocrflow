@@ -60,3 +60,23 @@ export function nextOffset(loaded, total) {
 	const whole = Number(total) || 0
 	return shown > 0 && shown < whole ? shown : null
 }
+
+/**
+ * The sentence under the Queue heading.
+ *
+ * Zero queue counters are good news only when nothing stopped. When attention
+ * is non-zero the screen must say why the empty queue still has work: the
+ * file is terminal, not waiting. The translator is injected so this stays a
+ * pure function and the strings still go through the app's l10n.
+ */
+export function queueNote(queueTotal, attention, t = (text) => text) {
+	const queue = Number(queueTotal) || 0
+	const stopped = Number(attention) || 0
+	if (queue > 0) {
+		return ''
+	}
+	if (stopped <= 0) {
+		return t('Nothing is waiting.')
+	}
+	return t('Nothing is waiting. {count} file(s) stopped and need a decision.', { count: stopped })
+}

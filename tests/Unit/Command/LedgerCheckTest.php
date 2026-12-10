@@ -58,6 +58,45 @@ class LedgerCheckTest extends TestCase
 		$this->assertStringContainsString('Nothing was changed', $display);
 	}
 
+	public function testOnlyProducedRelabelsAreQuietAndExitZero(): void
+	{
+		$queue = $this->createMock(Ledger::class);
+		$queue->method('ledgerDrift')->willReturn([
+			'total' => 0,
+			'produced_relabel' => 595,
+			'rows' => [],
+		]);
+
+		$tester = new CommandTester(new LedgerCheck($queue));
+		$status = $tester->execute([]);
+
+		$this->assertSame(Command::SUCCESS, $status);
+		$this->assertStringContainsString('drift=0', $tester->getDisplay());
+		$this->assertStringContainsString('produced_relabel=595', $tester->getDisplay());
+	}
+
+	public function testARealDriftStillFailsEvenWithRelabels(): void
+	{
+		$queue = $this->createMock(Ledger::class);
+		$queue->method('ledgerDrift')->willReturn([
+			'total' => 1,
+			'produced_relabel' => 595,
+			'rows' => [[
+				'file_id' => 19312,
+				'ledger_status' => 'done',
+				'ledger_reason' => 'error_app_answered_5xx',
+				'job_status' => 'done',
+				'job_reason' => null,
+			]],
+		]);
+
+		$tester = new CommandTester(new LedgerCheck($queue));
+
+		$this->assertSame(Command::FAILURE, $tester->execute([]));
+		$this->assertStringContainsString('drift=1', $tester->getDisplay());
+		$this->assertStringContainsString('produced_relabel=595', $tester->getDisplay());
+	}
+
 	public function testTheCountIsTheDriftFoundNotTheRowsPrinted(): void
 	{
 		// A truncated audit that says "0 disagreements" because it only looked

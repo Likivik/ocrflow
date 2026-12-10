@@ -55,6 +55,7 @@ Behaviour worth knowing:
 		<command>OCA\OcrFlow\Command\Outcomes</command>
 		<command>OCA\OcrFlow\Command\Slots</command>
 		<command>OCA\OcrFlow\Command\LedgerCheck</command>
+		<command>OCA\OcrFlow\Command\LedgerRepair</command>
 		<command>OCA\OcrFlow\Command\ReportCheck</command>
 		<command>OCA\OcrFlow\Command\BackfillProduced</command>
 	</commands>

@@ -5,7 +5,7 @@
 // they are the part worth pinning: dedupe, offset math, query shape.
 
 import { describe, expect, it } from 'vitest'
-import { mergePages, nextOffset, pageQuery, rowKey } from '../../src/lib/worklist.js'
+import { mergePages, nextOffset, pageQuery, queueNote, rowKey } from '../../src/lib/worklist.js'
 
 const row = (id, origin = 'job') => ({ id, origin, path: 'alice/files/' + origin + '-' + id + '.pdf' })
 
@@ -50,5 +50,21 @@ describe('nextOffset', () => {
 	it('is null when the world is shown', () => {
 		expect(nextOffset(30, 30)).toBeNull()
 		expect(nextOffset(0, 0)).toBeNull()
+	})
+})
+
+describe('queueNote', () => {
+	const t = (text, params) => text.replace('{count}', String(params?.count ?? ''))
+
+	it('says nothing is waiting when the queue and attention are empty', () => {
+		expect(queueNote(0, 0, t)).toBe('Nothing is waiting.')
+	})
+
+	it('explains a stopped file when the queue is empty but attention is not', () => {
+		expect(queueNote(0, 1, t)).toBe('Nothing is waiting. 1 file(s) stopped and need a decision.')
+	})
+
+	it('stays quiet while work is queued', () => {
+		expect(queueNote(3, 0, t)).toBe('')
 	})
 })

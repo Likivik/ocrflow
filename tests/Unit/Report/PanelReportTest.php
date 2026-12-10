@@ -203,6 +203,7 @@ class PanelReportTest extends TestCase
 			['engine' => 'google', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => '3.15.0', 'engine_model' => null, 'count' => 3],
 			['engine' => 'google', 'engine_api' => null, 'engine_runtime_name' => null, 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 2],
 		], $report['no_text_by_engine'], 'the raw report keeps every fact; the panel collapses versions later');
+		$this->assertSame([], $report['read_by_engine'], 'no text is its own outcome, not a read');
 	}
 
 	public function testAStaleJobReferenceStaysVisible(): void

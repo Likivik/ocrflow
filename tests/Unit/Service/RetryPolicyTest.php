@@ -140,8 +140,9 @@ final class RetryPolicyTest extends TestCase
 
 	public function testTheThreeFileHistoryLabelsAreExact(): void
 	{
-		self::assertSame('PDF, OCRed by OcrFlow', RetryPolicy::BLOCKS['read']);
-		self::assertSame('Image-to-PDF, OCRed by OcrFlow', RetryPolicy::BLOCKS['produced']);
+		self::assertSame('Files read by OCR', RetryPolicy::BLOCKS['read']);
+		self::assertSame('OCR found no text', RetryPolicy::BLOCKS['no_text']);
+		self::assertSame('Generated PDFs (also OCRed)', RetryPolicy::BLOCKS['produced']);
 		self::assertSame('PDF, born digital', RetryPolicy::BLOCKS['born_digital']);
 	}
 }

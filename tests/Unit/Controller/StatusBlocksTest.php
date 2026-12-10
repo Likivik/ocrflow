@@ -152,12 +152,12 @@ class StatusBlocksTest extends TestCase
 		}
 	}
 
-	public function testTheSevenBlocksComeInPanelOrder(): void
+	public function testTheEightBlocksComeInPanelOrder(): void
 	{
 		$blocks = $this->controller($this->liveReport())->index()->getData()['blocks'];
 
 		$this->assertSame(
-			['not_processed', 'queue', 'read', 'produced', 'born_digital', 'image', 'error'],
+			['not_processed', 'queue', 'read', 'no_text', 'produced', 'born_digital', 'image', 'error'],
 			array_column($blocks, 'id'),
 		);
 		$this->assertSame('Not processed yet', $blocks[0]['label']);
@@ -188,13 +188,22 @@ class StatusBlocksTest extends TestCase
 		$read = $this->controller($this->liveReport())->index()->getData()['blocks'][2];
 
 		// 2035 read with a stored result + 607 whose result was purged but whose
-		// stamp is ours + 15 read with no text = 2,657 files, each counted once.
-		$this->assertSame(2657, $read['count']);
-		$this->assertSame(2657, array_sum(array_column($read['rows'], 'count')));
+		// stamp is ours = 2,642 files, each counted once. The 15 no-text reads
+		// are their own block now.
+		$this->assertSame(2642, $read['count']);
+		$this->assertSame(2642, array_sum(array_column($read['rows'], 'count')));
 		$this->assertSame('Google Cloud Vision', $read['rows'][0]['label']);
 		$this->assertSame(2642, $read['rows'][0]['count']);
-		$this->assertSame('Google Cloud Vision, no text found', $read['rows'][1]['label'], 'the row names the reader, not us');
-		$this->assertSame(15, $read['rows'][1]['count']);
+	}
+
+	public function testNoTextIsItsOwnBlockWithTheReaderNamed(): void
+	{
+		$noText = $this->controller($this->liveReport())->index()->getData()['blocks'][3];
+
+		$this->assertSame('OCR found no text', $noText['label']);
+		$this->assertSame(15, $noText['count']);
+		$this->assertSame('Google Cloud Vision', $noText['rows'][0]['label'], 'the row names the reader, not us');
+		$this->assertSame(15, $noText['rows'][0]['count']);
 	}
 
 	public function testVersionsCollapseAndNoTextKeepsCounts(): void
@@ -202,36 +211,38 @@ class StatusBlocksTest extends TestCase
 		$report = $this->liveReport();
 		$report['read_by_engine'] = [
 			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 2289],
-			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.15.0', 'engine_model' => null, 'count' => 357],
+			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.15.0', 'engine_model' => null, 'count' => 353],
 		];
 		$report['no_text_by_engine'] = [
 			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.16.0', 'engine_model' => null, 'count' => 8],
 			['engine' => 'google', 'engine_api' => 'google.cloud.vision_v1', 'engine_runtime_name' => 'google-cloud-vision', 'engine_runtime_version' => '3.15.0', 'engine_model' => null, 'count' => 3],
 		];
 
-		$read = $this->controller($report)->index()->getData()['blocks'][2];
+		$blocks = $this->controller($report)->index()->getData()['blocks'];
+		$read = $blocks[2];
+		$noText = $blocks[3];
 
-		$this->assertSame(2657, $read['count']);
-		$this->assertCount(2, $read['rows']);
+		$this->assertSame(2642, $read['count']);
+		$this->assertCount(1, $read['rows']);
 		$this->assertSame('Google Cloud Vision', $read['rows'][0]['label']);
-		$this->assertSame(2646, $read['rows'][0]['count']);
+		$this->assertSame(2642, $read['rows'][0]['count']);
 		$this->assertNull($read['rows'][0]['title']);
-		$this->assertSame('Google Cloud Vision, no text found', $read['rows'][1]['label']);
-		$this->assertSame(11, $read['rows'][1]['count']);
-		$this->assertNull($read['rows'][1]['title']);
+		$this->assertSame(11, $noText['count']);
+		$this->assertSame(11, $noText['rows'][0]['count']);
+		$this->assertNull($noText['rows'][0]['title']);
 	}
 
 	public function testAnUnknownVersionIsNotFlaggedAsBelowBar(): void
 	{
 		$read = $this->controller($this->liveReport())->index()->getData()['blocks'][2];
 
-		$this->assertCount(2, $read['rows']);
+		$this->assertCount(1, $read['rows']);
 		$this->assertFalse($read['rows'][0]['below_bar'], '3.16.0 meets the default bar; an unrecorded version is unknown, not bad');
 	}
 
 	public function testTheErrorBlockIsLabelledWithTheAppsOwnSentence(): void
 	{
-		$error = $this->controller($this->liveReport())->index()->getData()['blocks'][6];
+		$error = $this->controller($this->liveReport())->index()->getData()['blocks'][7];
 
 		$this->assertSame('Damaged file', $error['rows'][0]['label']);
 		$this->assertSame('This file is damaged and cannot be read.', $error['rows'][0]['title']);
@@ -241,9 +252,9 @@ class StatusBlocksTest extends TestCase
 	{
 		$blocks = $this->controller($this->liveReport())->index()->getData()['blocks'];
 
-		$this->assertSame(2512, $blocks[4]['count']);
-		$this->assertSame([], $blocks[4]['rows'], 'a fact about the file has no causes to list');
-		$this->assertSame(1908, $blocks[5]['count']);
+		$this->assertSame(2512, $blocks[5]['count']);
+		$this->assertSame([], $blocks[5]['rows'], 'a fact about the file has no causes to list');
+		$this->assertSame(1908, $blocks[6]['count']);
 	}
 
 	public function testProducedIsItsOwnBlockWithAReaderLabel(): void
@@ -258,16 +269,16 @@ class StatusBlocksTest extends TestCase
 			'count' => 1,
 		]];
 
-		$produced = $this->controller($report)->index()->getData()['blocks'][3];
+		$produced = $this->controller($report)->index()->getData()['blocks'][4];
 
-		$this->assertSame('Image-to-PDF, OCRed by OcrFlow', $produced['label']);
+		$this->assertSame('Generated PDFs (also OCRed)', $produced['label']);
 		$this->assertSame(1, $produced['count']);
 		$this->assertSame('Google Cloud Vision', $produced['rows'][0]['label']);
 	}
 
 	public function testUnreadableFormatsAreNotErrors(): void
 	{
-		$error = $this->controller($this->liveReport())->index()->getData()['blocks'][6];
+		$error = $this->controller($this->liveReport())->index()->getData()['blocks'][7];
 
 		$this->assertSame(5, $error['count'], 'only the five damaged files are unreadable');
 		$this->assertSame(['Damaged file'], array_column($error['rows'], 'label'));
@@ -275,7 +286,7 @@ class StatusBlocksTest extends TestCase
 
 	public function testErrorsCountOnlyCodesThatMeanCannotRead(): void
 	{
-		$error = $this->controller($this->liveReport())->index()->getData()['blocks'][6];
+		$error = $this->controller($this->liveReport())->index()->getData()['blocks'][7];
 
 		$this->assertSame(5, $error['count'], 'empty files and TIFFs are not part of the processable total');
 		$this->assertSame(5, array_sum(array_column($error['rows'], 'count')), 'the rows add up to the block');
@@ -289,12 +300,27 @@ class StatusBlocksTest extends TestCase
 		$this->assertArrayNotHasKey('footnote', $data, 'the footnote moved into Errors');
 	}
 
+	public function testTheEightBlocksAndEverySummaryAddToTheLiveTotal(): void
+	{
+		$data = $this->controller($this->liveReport())->index()->getData();
+		$blocks = $data['blocks'];
+		$summary = $data['summary'];
+
+		$this->assertSame(7112, array_sum(array_column($blocks, 'count')), 'every block is a partition of the live total');
+		$this->assertSame(5, $summary['attention'], 'attention is the error block');
+		$this->assertSame(30, $summary['not_processed'], 'not processed plus queue');
+		$this->assertSame(7112, $summary['attention'] + $summary['not_processed'] + $summary['processed']);
+		$this->assertSame(7112, array_sum(array_column($data['views']['how'], 'count')));
+		$this->assertSame(7112, array_sum(array_column($data['views']['source'], 'count')));
+	}
+
 	public function testTheReadBlockSaysWhoReadTheFiles(): void
 	{
 		// "OCRed by us" named the app; the owner's question is which engine
 		// read their document.
 		$blocks = $this->controller($this->liveReport())->index()->getData()['blocks'];
 
-		$this->assertSame('PDF, OCRed by OcrFlow', $blocks[2]['label']);
+		$this->assertSame('Files read by OCR', $blocks[2]['label']);
+		$this->assertSame('OCR found no text', $blocks[3]['label']);
 	}
 }

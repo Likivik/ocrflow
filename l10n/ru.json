@@ -96,7 +96,15 @@
 		"How it was handled": "Как обработано",
 		"Source": "Источник",
 		"Folder": "Папка",
-		"Reader": "Распознаватель"
+		"Reader": "Распознаватель",
+		"Files read by OCR": "Файлы, прочитанные OCR",
+		"OCR found no text": "OCR не нашёл текста",
+		"No text found": "Текст не найден",
+		"Generated PDFs (also OCRed)": "Созданные PDF (тоже прочитаны OCR)",
+		"PDFs built from images by OcrFlow. Each was read by OCR afterwards; the latest job is a skip because the file did not change.": "PDF, созданные из изображений в OcrFlow. Каждый затем прочитан OCR; последняя задача — пропуск, потому что файл не изменился.",
+		"Live files only. Trash and deleted files are excluded.": "Только живые файлы. Корзина и удалённые файлы не учитываются.",
+		"Nothing is waiting.": "Ничего не ждёт.",
+		"Nothing is waiting. {count} file(s) stopped and need a decision.": "Ничего не ждёт. Остановлено файлов: {count}; нужно решение."
 	},
 	"pluralForm": "nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<12 || n%100>14) ? 1 : 2);"
 }

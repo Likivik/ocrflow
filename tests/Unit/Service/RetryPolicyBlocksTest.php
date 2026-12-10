@@ -25,7 +25,7 @@ class RetryPolicyBlocksTest extends TestCase
 		$policy = new RetryPolicy();
 
 		$this->assertSame('read', $policy->blockOf('skip_ocred_by_ocrflow'), 'we read it earlier');
-		$this->assertSame('read', $policy->blockOf('skip_ocred_by_ocrflow_found_nothing'), 'we read it, there was no text');
+		$this->assertSame('no_text', $policy->blockOf('skip_ocred_by_ocrflow_found_nothing'), 'we read it, there was no text');
 		$this->assertSame('produced', $policy->blockOf('skip_produced_by_ocrflow'), 'we wrote it, so it is not a read');
 		$this->assertSame('born_digital', $policy->blockOf('skip_text_native'));
 		$this->assertSame('image', $policy->blockOf('skip_classifier_says_photo'));
@@ -64,6 +64,7 @@ class RetryPolicyBlocksTest extends TestCase
 			'not_processed',
 			'queue',
 			'read',
+			'no_text',
 			'produced',
 			'born_digital',
 			'image',
