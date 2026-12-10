@@ -48,7 +48,7 @@ class StatusControllerTest extends TestCase
         return $config;
     }
 
-    private function controller(?IUser $user, JobStore $jobStore, EnqueueService $enqueue, ?IRequest $request = null): StatusController
+    private function controller(?IUser $user, JobStore $jobStore, EnqueueService $enqueue, ?IRequest $request = null, ?PanelReport $report = null): StatusController
     {
         $session = $this->createMock(IUserSession::class);
         $session->method('getUser')->willReturn($user);
@@ -66,10 +66,19 @@ class StatusControllerTest extends TestCase
             $session,
             new AccessGate($config, $groups),
             new EnginePolicy($config),
-            $this->panelReport(),
+            $report ?? $this->panelReport(),
             new \OCA\OcrFlow\Tests\Unit\Storage\StoreJournal($this->createMock(\OCP\IDBConnection::class), 2000),
 			new \OCA\OcrFlow\Service\SpendPolicy(null),
         );
+    }
+
+    private function panelReportWith(array $report): PanelReport
+    {
+        $mock = $this->createMock(PanelReport::class);
+        $mock->method('forUser')->willReturn($report);
+        $mock->method('pageStatsFor')->willReturn(['avg_pages' => null, 'samples' => 0, 'per_minute' => null]);
+
+        return $mock;
     }
 
     /**
@@ -186,5 +195,52 @@ class StatusControllerTest extends TestCase
 
         $this->assertSame('done', $data['status']);
         $this->assertSame('tesseract', $data['engine']);
+    }
+
+    public function testSummaryCountsEveryFileExactlyOnce(): void
+    {
+        $report = $this->panelReportWith([
+            'total' => 12,
+            'never_processed' => 4,
+            'empty' => 0,
+            'unreadable_format' => 0,
+            'queue' => ['queued' => 1, 'claimed' => 0],
+            'by_code' => [
+                'error_vision_timeout' => 3,
+                'skip_text_native' => 2,
+                'skip_classifier_says_photo' => 1,
+                'skip_produced_by_ocrflow' => 1,
+            ],
+            'by_engine' => [],
+            'by_folder' => [],
+            'read_by_engine' => [],
+            'no_text_by_engine' => [],
+            'produced_by_engine' => [],
+        ]);
+
+        $data = $this->controller(
+            $this->user('alice'),
+            $this->createMock(\OCA\OcrFlow\Storage\JobStore::class),
+            $this->createMock(\OCA\OcrFlow\Storage\EnqueueService::class),
+            null,
+            $report,
+        )->index()->getData();
+
+        $this->assertSame(['attention' => 3, 'not_processed' => 5, 'processed' => 4], $data['summary']);
+        $this->assertSame(
+            $data['summary']['attention'] + $data['summary']['not_processed'] + $data['summary']['processed'],
+            12,
+        );
+    }
+
+    public function testAnEmptyReportStillHasAThreeNumberSummary(): void
+    {
+        $data = $this->controller(
+            $this->user('alice'),
+            $this->createMock(\OCA\OcrFlow\Storage\JobStore::class),
+            $this->createMock(\OCA\OcrFlow\Storage\EnqueueService::class),
+        )->index()->getData();
+
+        $this->assertSame(['attention' => 0, 'not_processed' => 0, 'processed' => 0], $data['summary']);
     }
 }

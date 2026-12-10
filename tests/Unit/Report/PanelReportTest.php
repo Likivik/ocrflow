@@ -242,4 +242,30 @@ class PanelReportTest extends TestCase
 		$this->assertSame(1, $report['by_code']['error_worker_unclassified'] ?? 0, 'the error stays separate');
 		$this->assertSame(2, $report['read_by_engine'][0]['count'], 'only the done rows reach the read split');
 	}
+
+	public function testTheFolderGroupingUsesTheFileDirectoryNotTheUsersRoot(): void
+	{
+		$report = $this->report(3, [
+			['reason' => null, 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'path' => 'alice/files/Work/a.pdf', 'count' => 1],
+			['reason' => null, 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'path' => 'alice/files/Work/b.pdf', 'count' => 1],
+			['reason' => null, 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'path' => 'alice/files/a.pdf', 'count' => 1],
+		]);
+
+		self::assertSame([
+			['folder' => 'Work', 'code' => null, 'count' => 2],
+			['folder' => '(root)', 'code' => null, 'count' => 1],
+		], $report['by_folder']);
+	}
+
+	public function testTheEngineGroupingKeepsOneRowPerProvenanceAndCode(): void
+	{
+		$report = $this->report(3, [
+			['reason' => null, 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'path' => 'alice/files/a.pdf', 'count' => 1],
+			['reason' => null, 'engine' => 'google', 'engine_runtime_version' => '3.16.0', 'path' => 'alice/files/b.pdf', 'count' => 1],
+			['reason' => 'skip_text_native', 'engine' => null, 'engine_runtime_version' => null, 'path' => 'alice/files/c.pdf', 'count' => 1],
+		]);
+
+		self::assertSame(3, array_sum(array_column($report['by_engine'], 'count')));
+		self::assertCount(2, $report['by_engine']);
+	}
 }

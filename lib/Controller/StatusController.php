@@ -69,6 +69,7 @@ class StatusController extends OCSController
 		// per load — once here and once inside blocks() — each time over every
 		// file id the user owns.
 		$report = $this->panelReport->forUser($this->uid());
+		$blocks = $this->blocks($report);
 
 		return new DataResponse([
 			'queue' => $this->jobStore->counts(),
@@ -79,7 +80,11 @@ class StatusController extends OCSController
 			// What happened to the files, per file: six blocks, each with the
 			// rows that add up to its total. This is the report; `queue` stays
 			// for the filter chips only.
-			'blocks' => $this->blocks($report),
+			'blocks' => $blocks,
+			// The three numbers the simple view shows. The server owns
+			// "processed": the client must never add counts locally and drift.
+			'summary' => $this->summary($report, $blocks),
+			'views' => $this->views($report),
 			// The button's own numbers, next to the counts they belong to:
 			// how many it takes, what is left of the day, and what the last
 			// month says a file costs.
@@ -95,6 +100,158 @@ class StatusController extends OCSController
 			'engine' => $this->engine->current(),
 			'engine_configured' => $this->engine->isConfigured(),
 		]);
+	}
+
+	/**
+	 * Five groupings of the same library. Each one is a partition: the top
+	 * rows add up to the total, so a person can switch the grouping without
+	 * the number they were looking at changing meaning.
+	 *
+	 * @param array<string, mixed> $report
+	 * @return array<string, list<array<string, mixed>>>
+	 */
+	private function views(array $report): array
+	{
+		$byCode = is_array($report['by_code'] ?? null) ? $report['by_code'] : [];
+		$queue = (int) ($report['queue']['queued'] ?? 0) + (int) ($report['queue']['claimed'] ?? 0);
+		$never = (int) ($report['never_processed'] ?? 0);
+		$waiting = $never + $queue;
+
+		$blockCount = static function (string $block) use ($byCode): int {
+			$policy = new RetryPolicy();
+			$sum = 0;
+			foreach ($byCode as $code => $count) {
+				if ($policy->blockOf((string) $code) === $block) {
+					$sum += (int) $count;
+				}
+			}
+			return $sum;
+		};
+
+		$row = static fn (string $id, string $label, int $count, array $children = []): array => [
+			'id' => $id,
+			'label' => $label,
+			'count' => $count,
+			'children' => $children,
+		];
+
+		$outcome = [
+			$row('not_processed', RetryPolicy::BLOCKS['not_processed'], $never),
+			$row('queue', RetryPolicy::BLOCKS['queue'], $queue),
+			$row('error', RetryPolicy::BLOCKS['error'], $blockCount('error')),
+			$row('read', RetryPolicy::BLOCKS['read'], $blockCount('read')),
+			$row('produced', RetryPolicy::BLOCKS['produced'], $blockCount('produced')),
+			$row('born_digital', RetryPolicy::BLOCKS['born_digital'], $blockCount('born_digital')),
+			$row('image', RetryPolicy::BLOCKS['image'], $blockCount('image')),
+		];
+
+		$how = [
+			$row('ocr', 'OCRed by OcrFlow', $blockCount('read') + $blockCount('produced')),
+			$row('native', 'Already had text', $blockCount('born_digital')),
+			$row('none', 'No OCR text', $blockCount('error') + $blockCount('image') + $waiting),
+		];
+
+		// The source is the file the person put in Nextcloud. A PDF we wrote
+		// from an image is a result, not a source: counting it as PDF would
+		// invent a scan that never existed.
+		$source = [
+			$row('pdf', 'PDF', $blockCount('read') + $blockCount('born_digital')),
+			$row('image', 'Image', $blockCount('image') + $blockCount('produced')),
+			$row('unknown', 'Unknown', $blockCount('error')),
+			$row('not_processed', RetryPolicy::BLOCKS['not_processed'], $waiting),
+		];
+
+		$folders = [];
+		foreach (is_array($report['by_folder'] ?? null) ? $report['by_folder'] : [] as $entry) {
+			$folder = (string) ($entry['folder'] ?? '(root)');
+			$folders[$folder] ??= ['count' => 0, 'children' => []];
+			$code = $entry['code'] ?? null;
+			$policy = new RetryPolicy();
+			$folders[$folder]['children'][] = $row(
+				(string) ($code ?? 'read'),
+				RetryPolicy::BLOCKS[$policy->blockOf($code === null ? null : (string) $code)] ?? (string) $code,
+				(int) ($entry['count'] ?? 0),
+			);
+			$folders[$folder]['count'] += (int) ($entry['count'] ?? 0);
+		}
+		$folderRows = [];
+		foreach ($folders as $folder => $data) {
+			$folderRows[] = $row($folder, $folder, $data['count'], $data['children']);
+		}
+		$folderRows[] = $row('not_processed', RetryPolicy::BLOCKS['not_processed'], $waiting);
+
+		$readers = [];
+		foreach (is_array($report['by_engine'] ?? null) ? $report['by_engine'] : [] as $entry) {
+			$engine = $entry['engine'] ?? null;
+			$reader = OutcomeCatalog::readerName(
+				$engine === null ? null : (string) $engine,
+				isset($entry['engine_model']) && $entry['engine_model'] !== '' ? (string) $entry['engine_model'] : null,
+			);
+			$readers[$reader] ??= ['count' => 0, 'children' => []];
+			$code = $entry['code'] ?? null;
+			$policy = new RetryPolicy();
+			$readers[$reader]['children'][] = $row(
+				(string) ($code ?? 'read'),
+				RetryPolicy::BLOCKS[$policy->blockOf($code === null ? null : (string) $code)] ?? (string) $code,
+				(int) ($entry['count'] ?? 0),
+			);
+			$readers[$reader]['count'] += (int) ($entry['count'] ?? 0);
+		}
+		$engineRows = [];
+		foreach ($readers as $reader => $data) {
+			$engineRows[] = $row($reader, $reader, $data['count'], $data['children']);
+		}
+		$engineRows[] = $row(
+			'waiting',
+			RetryPolicy::BLOCKS['not_processed'],
+			$waiting,
+			[$row('not_processed', RetryPolicy::BLOCKS['not_processed'], $waiting)],
+		);
+
+		return [
+			'outcome' => self::descending($outcome),
+			'how' => self::descending($how),
+			'source' => self::descending($source),
+			'folder' => self::descending($folderRows),
+			'engine' => self::descending($engineRows),
+		];
+	}
+
+	/**
+	 * @param list<array<string, mixed>> $rows
+	 * @return list<array<string, mixed>>
+	 */
+	private static function descending(array $rows): array
+	{
+		usort($rows, static fn (array $a, array $b): int => ((int) $b['count']) <=> ((int) $a['count']));
+		return $rows;
+	}
+
+	/**
+	 * The whole library in three numbers that add up to the total.
+	 *
+	 * @param array<string, mixed> $report
+	 * @param list<array<string, mixed>> $blocks
+	 * @return array{attention:int, not_processed:int, processed:int}
+	 */
+	private function summary(array $report, array $blocks): array
+	{
+		$notProcessed = (int) ($report['never_processed'] ?? 0)
+			+ (int) ($report['queue']['queued'] ?? 0)
+			+ (int) ($report['queue']['claimed'] ?? 0);
+
+		$attention = 0;
+		foreach ($blocks as $block) {
+			if (($block['id'] ?? '') === 'error') {
+				$attention = (int) ($block['count'] ?? 0);
+			}
+		}
+
+		return [
+			'attention' => $attention,
+			'not_processed' => $notProcessed,
+			'processed' => max(0, (int) ($report['total'] ?? 0) - $attention - $notProcessed),
+		];
 	}
 
 	/**

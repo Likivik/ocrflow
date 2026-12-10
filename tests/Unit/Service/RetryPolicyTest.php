@@ -137,4 +137,11 @@ final class RetryPolicyTest extends TestCase
 		$this->assertFalse($this->policy->isPermanent(null));
 		$this->assertFalse($this->policy->isPermanent('made_up_code'));
 	}
+
+	public function testTheThreeFileHistoryLabelsAreExact(): void
+	{
+		self::assertSame('PDF, OCRed by OcrFlow', RetryPolicy::BLOCKS['read']);
+		self::assertSame('Image-to-PDF, OCRed by OcrFlow', RetryPolicy::BLOCKS['produced']);
+		self::assertSame('PDF, born digital', RetryPolicy::BLOCKS['born_digital']);
+	}
 }
