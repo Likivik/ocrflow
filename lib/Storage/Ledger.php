@@ -198,13 +198,154 @@ class Ledger
 	}
 
 	/**
+	 * What one ledger/job pair means. Pure, so the audit's two answers can be
+	 * tested without a database.
+	 *
+	 * `produced_relabel` is the one intended difference: a PDF we generated
+	 * is `skip_produced_by_ocrflow` in the ledger, while the latest job that
+	 * looked at it says `skip_ocred_by_ocrflow` (it was already OCRed).
+	 * Everything else — including an error reason on a done row — is drift.
+	 *
+	 * @param array{status: string, reason: ?string}|null $ledger
+	 * @param array{status: string, reason: ?string} $job
+	 * @return 'agree'|'produced_relabel'|'drift'
+	 */
+	public static function classifyDrift(?array $ledger, array $job): string
+	{
+		if ($ledger === null) {
+			return 'drift';
+		}
+		$ledgerReason = $ledger['reason'] ?? null;
+		$jobReason = $job['reason'] ?? null;
+		if ($ledger['status'] === self::STATUS_SKIPPED
+			&& $ledgerReason === 'skip_produced_by_ocrflow'
+			&& $job['status'] === self::STATUS_SKIPPED
+			&& $jobReason === 'skip_ocred_by_ocrflow'
+		) {
+			return 'produced_relabel';
+		}
+		if ($ledger['status'] === $job['status'] && $ledgerReason === $jobReason) {
+			return 'agree';
+		}
+		return 'drift';
+	}
+
+	/**
+	 * Ledger errors that a later successful job already disproved.
+	 *
+	 * The guard is deliberately narrow: the ledger says `done`, its reason is
+	 * still an `error_` code, and the latest job is `done` with text and
+	 * finished at (or within five seconds of) the ledger's update. That is the
+	 * shape of a successful settle whose reason was not cleared — not a newer
+	 * unrelated job.
+	 *
+	 * @return list<array{file_id: int, path: string, ledger_reason: string, job_id: int, chars: int}>
+	 */
+	public function staleErrorCandidates(?int $fileId = null, int $limit = 500): array
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('file_id', 'path', 'reason', 'updated_at')
+			->from(self::FILES)
+			->where($qb->expr()->eq('status', $qb->createNamedParameter(self::STATUS_DONE)))
+			->andWhere($qb->expr()->like('reason', $qb->createNamedParameter('error_%')))
+			->setMaxResults(max(1, $limit));
+		if ($fileId !== null) {
+			$qb->andWhere($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)));
+		}
+
+		$ledger = [];
+		foreach ($qb->executeQuery()->fetchAll() as $row) {
+			$reason = isset($row['reason']) && is_string($row['reason']) ? $row['reason'] : '';
+			if (!str_starts_with($reason, 'error_')) {
+				continue;
+			}
+			$ledger[(int) $row['file_id']] = [
+				'file_id' => (int) $row['file_id'],
+				'path' => (string) $row['path'],
+				'ledger_reason' => $reason,
+				'updated_at' => (int) $row['updated_at'],
+			];
+		}
+		if ($ledger === []) {
+			return [];
+		}
+
+		$mids = [];
+		foreach (array_chunk(array_keys($ledger), self::IN_CHUNK) as $chunk) {
+			$qbJobs = $this->db->getQueryBuilder();
+			$qbJobs->select('file_id')
+				->selectAlias($qbJobs->func()->max('id'), 'mid')
+				->from(self::JOBS)
+				->where($qbJobs->expr()->in('file_id', $qbJobs->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)))
+				->groupBy('file_id');
+			foreach ($qbJobs->executeQuery()->fetchAll() as $row) {
+				$mids[(int) $row['file_id']] = (int) $row['mid'];
+			}
+		}
+		if ($mids === []) {
+			return [];
+		}
+
+		$jobs = [];
+		foreach (array_chunk(array_values($mids), self::IN_CHUNK) as $chunk) {
+			$qbJob = $this->db->getQueryBuilder();
+			$qbJob->select('id', 'file_id', 'status', 'chars', 'finished_at')
+				->from(self::JOBS)
+				->where($qbJob->expr()->in('id', $qbJob->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
+			foreach ($qbJob->executeQuery()->fetchAll() as $row) {
+				$jobs[(int) $row['file_id']] = [
+					'id' => (int) $row['id'],
+					'status' => (string) $row['status'],
+					'chars' => (int) $row['chars'],
+					'finished_at' => (int) $row['finished_at'],
+				];
+			}
+		}
+
+		$out = [];
+		foreach ($ledger as $id => $row) {
+			$job = $jobs[$id] ?? null;
+			if ($job === null || $job['status'] !== self::STATUS_DONE || $job['chars'] <= 0) {
+				continue;
+			}
+			if ($row['updated_at'] <= 0 || $job['finished_at'] < $row['updated_at'] - 5) {
+				continue;
+			}
+			$out[] = [
+				'file_id' => $row['file_id'],
+				'path' => $row['path'],
+				'ledger_reason' => $row['ledger_reason'],
+				'job_id' => $job['id'],
+				'chars' => $job['chars'],
+			];
+		}
+		return $out;
+	}
+
+	/**
+	 * Clear one stale error, only if the row still says exactly what the
+	 * operator inspected. A changed row is not repaired by a stale command.
+	 */
+	public function clearStaleError(int $fileId, string $expectedReason): int
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update(self::FILES)
+			->set('reason', $qb->createNamedParameter(null))
+			->set('updated_at', $qb->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('status', $qb->createNamedParameter(self::STATUS_DONE)))
+			->andWhere($qb->expr()->eq('reason', $qb->createNamedParameter($expectedReason)));
+		return $qb->executeStatement();
+	}
+
+	/**
 	 * Ledger rows that disagree with the file's last settled job row.
 	 *
 	 * The report reads the ledger, so the ledger must be right. Every settle
 	 * path is supposed to write it; this finds the ones that did not. Read-only
 	 * by construction — it is an audit, not a repair.
 	 *
-	 * @return array{total: int, rows: list<array{file_id: int, ledger_status: string, ledger_reason: ?string, job_status: string, job_reason: ?string}>}
+	 * @return array{total: int, produced_relabel: int, rows: list<array{file_id: int, ledger_status: string, ledger_reason: ?string, job_status: string, job_reason: ?string}>}
 	 */
 	public function ledgerDrift(int $limit = 500): array
 	{
@@ -253,12 +394,18 @@ class Ledger
 		// audit that reports "no drift" because it looked at 500 files is worse
 		// than no audit at all.
 		$total = 0;
+		$producedRelabel = 0;
 		$out = [];
 		foreach ($jobs as $fileId => $job) {
-			$row = $ledger[$fileId] ?? null;
-			if ($row !== null && $row['status'] === $job['status'] && $row['reason'] === $job['reason']) {
+			$kind = self::classifyDrift($ledger[$fileId] ?? null, $job);
+			if ($kind === 'agree') {
 				continue;
 			}
+			if ($kind === 'produced_relabel') {
+				$producedRelabel++;
+				continue;
+			}
+			$row = $ledger[$fileId] ?? null;
 			$total++;
 			if (count($out) >= $limit) {
 				continue;
@@ -271,7 +418,7 @@ class Ledger
 				'job_reason' => $job['reason'],
 			];
 		}
-		return ['total' => $total, 'rows' => $out];
+		return ['total' => $total, 'produced_relabel' => $producedRelabel, 'rows' => $out];
 	}
 
 	/**
@@ -386,6 +533,12 @@ class Ledger
 			$reason = $this->retryPolicy->canonical($reason);
 		} elseif ($reason === null && isset($result['reason']) && is_string($result['reason'])) {
 			$reason = $result['reason'];
+		}
+		// A done job has no failure reason. The result payload can still carry
+		// the previous attempt's code (file 19312 did), and the panel reads
+		// this column: keeping it put a live error on a file that was read.
+		if ($status === self::STATUS_DONE) {
+			$reason = null;
 		}
 		$engine = $result['engine'] ?? null;
 		$model = $result['engine_model'] ?? null;

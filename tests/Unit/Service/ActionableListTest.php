@@ -67,6 +67,50 @@ class ActionableListTest extends TestCase
 		self::assertSame(2, $listed['total']);
 	}
 
+	public function testTheScopedTotalExcludesOtherUsersAndDrops(): void
+	{
+		$this->attention->rows = [
+			[
+				'id' => 1,
+				'file_id' => 101,
+				'path' => '/likivik/files/scan.pdf',
+				'status' => 'error',
+				'reason_code' => 'error_file_broken',
+				'reason' => 'error_file_broken',
+				'error' => null,
+				'attempts' => 1,
+				'finished_at' => 100,
+			],
+			[
+				'id' => 2,
+				'file_id' => 102,
+				'path' => '/likivik/files/stale.pdf',
+				'status' => 'error',
+				'reason_code' => 'error_worker_job_reference_stale',
+				'reason' => 'error_worker_job_reference_stale',
+				'error' => null,
+				'attempts' => 1,
+				'finished_at' => 200,
+			],
+			[
+				'id' => 3,
+				'file_id' => 103,
+				'path' => '/bob/files/other.pdf',
+				'status' => 'error',
+				'reason_code' => 'error_file_broken',
+				'reason' => 'error_file_broken',
+				'error' => null,
+				'attempts' => 1,
+				'finished_at' => 300,
+			],
+		];
+
+		$listed = $this->attention->list(1, 0, null, RetryPolicy::VERDICT_ACTIONABLE, '/likivik/files/');
+
+		self::assertSame(1, $listed['total'], 'one live actionable error; the drop and the other user are excluded');
+		self::assertSame(101, $listed['rows'][0]['file_id']);
+	}
+
 	public function testRetryableIsTrueOnlyForTheWaitRow(): void
 	{
 		$policy = new RetryPolicy();

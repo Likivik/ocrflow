@@ -47,17 +47,24 @@ class LedgerCheck extends Command
 		$limit = max(1, (int) $input->getOption('limit'));
 		$report = $this->ledger->ledgerDrift($limit);
 		$total = (int) $report['total'];
+		$producedRelabel = (int) ($report['produced_relabel'] ?? 0);
 		$drift = $report['rows'];
 
 		if ($total === 0) {
-			$output->writeln('<info>ocrflow: the ledger agrees with the job rows.</info>');
+			$output->writeln(sprintf(
+				'<info>ocrflow: drift=0; produced_relabel=%d. The ledger agrees with the job rows.</info>',
+				$producedRelabel,
+			));
 			return Command::SUCCESS;
 		}
 
-		$output->writeln(
-			'<comment>' . $total . ' file(s) where the ledger and the last settled job row disagree'
+		$output->writeln(sprintf(
+			'<comment>drift=%d; produced_relabel=%d. %d file(s) where the ledger and the last settled job row disagree'
 			. ($total > count($drift) ? ' (showing ' . count($drift) . ')' : '') . ':</comment>',
-		);
+			$total,
+			$producedRelabel,
+			$total,
+		));
 		foreach ($drift as $row) {
 			$output->writeln(sprintf(
 				'  file %d: ledger %s (%s) · job %s (%s)',

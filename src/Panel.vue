@@ -155,6 +155,7 @@
 		<h3 class="ocrflow-panel__heading">
 			{{ t('Queue') }}
 		</h3>
+		<p v-if="queueNote" class="ocrflow-panel__hint">{{ queueNote }}</p>
 		<div class="ocrflow-panel__view-controls">
 			<NcButton variant="tertiary" @click="detailOpen = !detailOpen">
 				{{ detailOpen ? t('Simple view') : t('Detailed view') }}
@@ -186,14 +187,16 @@
 			</p>
 		</div>
 
-		<!-- The simple view: six blocks, each with the rows that add up to it.
+		<!-- The simple view: eight blocks, each with the rows that add up to it.
 		     Everything comes from the server as-is — the panel never decides what
 		     a number means. -->
 		<section
 			v-for="block in visibleBlocks"
 			:key="block.id"
 			:class="['ocrflow-panel__block', block.id === 'error' ? 'ocrflow-panel__block--error' : '']">
-			<h4 class="ocrflow-panel__block-heading">
+			<h4
+				class="ocrflow-panel__block-heading"
+				:title="block.id === 'produced' ? t('PDFs built from images by OcrFlow. Each was read by OCR afterwards; the latest job is a skip because the file did not change.') : undefined">
 				{{ t(block.label) }}
 				<span class="ocrflow-panel__count">{{ block.count }}</span>
 			</h4>
@@ -233,6 +236,10 @@
 
 		<p v-if="!blocks.length" class="ocrflow-panel__empty">
 			{{ t('Nothing has been queued yet.') }}
+		</p>
+
+		<p v-if="blocks.length" class="ocrflow-panel__hint">
+			{{ t('Live files only. Trash and deleted files are excluded.') }}
 		</p>
 
 		<h3 class="ocrflow-panel__heading">
@@ -278,7 +285,7 @@
 </template>
 
 <script>
-import { mergePages, nextOffset, pageQuery } from './lib/worklist.js'
+import { mergePages, nextOffset, pageQuery, queueNote } from './lib/worklist.js'
 import axios from '@nextcloud/axios'
 import { t as translate } from '@nextcloud/l10n'
 import BlockRows from './components/BlockRows.vue'
@@ -376,6 +383,12 @@ export default {
 		},
 		visibleBlocks() {
 			return this.detailOpen ? [] : this.blocks
+		},
+		queueTotal() {
+			return (Number(this.counts?.queued) || 0) + (Number(this.counts?.claimed) || 0)
+		},
+		queueNote() {
+			return queueNote(this.queueTotal, Number(this.summary?.attention) || 0, this.t.bind(this))
 		},
 		groupOptions() {
 			return [

@@ -302,7 +302,7 @@ class OutcomeCatalog
 		'skip_text_native' => 'born_digital',
 		'skip_classifier_says_photo' => 'image',
 		'skip_ocred_by_ocrflow' => 'read',
-		'skip_ocred_by_ocrflow_found_nothing' => 'read',
+		'skip_ocred_by_ocrflow_found_nothing' => 'no_text',
 		'skip_produced_by_ocrflow' => 'produced',
 		'skip_file_type_unsupported' => 'error',
 	];

@@ -140,6 +140,7 @@ class StatusController extends OCSController
 			$row('queue', RetryPolicy::BLOCKS['queue'], $queue),
 			$row('error', RetryPolicy::BLOCKS['error'], $blockCount('error')),
 			$row('read', RetryPolicy::BLOCKS['read'], $blockCount('read')),
+			$row('no_text', RetryPolicy::BLOCKS['no_text'], $blockCount('no_text')),
 			$row('produced', RetryPolicy::BLOCKS['produced'], $blockCount('produced')),
 			$row('born_digital', RetryPolicy::BLOCKS['born_digital'], $blockCount('born_digital')),
 			$row('image', RetryPolicy::BLOCKS['image'], $blockCount('image')),
@@ -148,15 +149,18 @@ class StatusController extends OCSController
 		$how = [
 			$row('ocr', 'OCRed by OcrFlow', $blockCount('read') + $blockCount('produced')),
 			$row('native', 'Already had text', $blockCount('born_digital')),
-			$row('none', 'No OCR text', $blockCount('error') + $blockCount('image') + $waiting),
+			$row('none', 'No OCR text', $blockCount('error') + $blockCount('image') + $blockCount('no_text') + $waiting),
 		];
 
 		// The source is the file the person put in Nextcloud. A PDF we wrote
 		// from an image is a result, not a source: counting it as PDF would
-		// invent a scan that never existed.
+		// invent a scan that never existed. A no-text file cannot be split
+		// back into PDF and image from the ledger's code alone, so it gets
+		// its own row rather than being counted as the wrong source.
 		$source = [
 			$row('pdf', 'PDF', $blockCount('read') + $blockCount('born_digital')),
 			$row('image', 'Image', $blockCount('image') + $blockCount('produced')),
+			$row('no_text', 'No text found', $blockCount('no_text')),
 			$row('unknown', 'Unknown', $blockCount('error')),
 			$row('not_processed', RetryPolicy::BLOCKS['not_processed'], $waiting),
 		];
@@ -255,7 +259,7 @@ class StatusController extends OCSController
 	}
 
 	/**
-	 * Six blocks, each with the rows that add up to it.
+	 * Eight blocks, each with the rows that add up to it.
 	 *
 	 * The block comes from the outcome code (`RetryPolicy::blockOf`), never from
 	 * the row's `status`: 7 live rows carry `status='skipped'` while their
@@ -282,10 +286,17 @@ class StatusController extends OCSController
 			if ($id === 'read') {
 				$meetsBar = fn (string $engine, string $version): bool => $this->engine->meetsBar($engine, $version);
 				$rows = ProvenanceRows::collapse($report['read_by_engine'], '', 'read|', $meetsBar);
-				// The no-text row is a read too: same reader, plus the status
-				// that says why it has no text.
-				foreach (ProvenanceRows::collapse($report['no_text_by_engine'], ', no text found', 'no_text|', $meetsBar) as $row) {
-					$rows[] = $row;
+			}
+
+			if ($id === 'no_text') {
+				// No text is its own outcome: the reader looked and found
+				// nothing. The block label says that once; the rows name the
+				// reader, not the outcome, so they do not repeat it.
+				$meetsBar = fn (string $engine, string $version): bool => $this->engine->meetsBar($engine, $version);
+				$rows = ProvenanceRows::collapse($report['no_text_by_engine'] ?? [], '', 'no_text|', $meetsBar);
+				$count = 0;
+				foreach ($rows as $row) {
+					$count += (int) $row['count'];
 				}
 			}
 
