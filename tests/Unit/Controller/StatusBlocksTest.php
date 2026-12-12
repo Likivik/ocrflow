@@ -126,7 +126,7 @@ class StatusBlocksTest extends TestCase
 		$this->assertNull($rows[0]['title']);
 	}
 
-	public function testTwoApisOfOneProviderGetDistinctRowKeys(): void
+	public function testTwoApisOfOneProviderPrintOneRowWithTheProvenanceInTheTitle(): void
 	{
 		$report = $this->liveReport();
 		$report['read_by_engine'] = [
@@ -137,10 +137,11 @@ class StatusBlocksTest extends TestCase
 
 		$rows = $this->controller($report)->index()->getData()['blocks'][2]['rows'];
 
-		$this->assertCount(2, $rows);
-		$this->assertNotSame($rows[0]['key'], $rows[1]['key']);
+		$this->assertCount(1, $rows);
 		$this->assertSame('Google Cloud Vision', $rows[0]['label']);
-		$this->assertSame('Google Cloud Vision', $rows[1]['label']);
+		$this->assertSame(3, $rows[0]['count']);
+		$this->assertStringContainsString('google.cloud.vision_v1', $rows[0]['title']);
+		$this->assertStringContainsString('google.cloud.vision_v2', $rows[0]['title']);
 	}
 
 	public function testAbsentFactsAreNotPlaceheld(): void

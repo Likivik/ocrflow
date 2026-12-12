@@ -10,11 +10,13 @@ namespace OCA\OcrFlow\Report;
 use OCA\OcrFlow\Service\OutcomeCatalog;
 
 /**
- * Collapse raw provenance rows that differ only by runtime version.
+ * Collapse raw provenance rows into panel rows.
  *
  * The report keeps one row per provenance tuple. A panel row is one reader:
- * two patch releases of the same runtime are one row. Rows that differ in
- * engine, API, runtime name or model stay apart: those are different readers.
+ * two patch releases of the same runtime are one row, and so are two API or
+ * runtime-name tuples that print the same reader name. A person counting the
+ * panel sees labels, not tuples: identical labels are identical rows. The
+ * provenance detail of the merged tuples rides in the native title.
  *
  * The panel prints the reader name only. Version detail is not shown, except
  * for a short native title on a row whose version is below the quality bar.
@@ -46,6 +48,8 @@ final class ProvenanceRows
 				'engine_model' => $model,
 				'count' => 0,
 				'below' => false,
+				'api' => $api,
+				'runtime_name' => $runtimeName,
 			];
 
 			$groups[$key]['count'] += (int) $row['count'];
@@ -55,14 +59,39 @@ final class ProvenanceRows
 			}
 		}
 
-		$out = [];
+		$readers = [];
 		foreach ($groups as $key => $group) {
+			$label = OutcomeCatalog::readerName($group['engine'], $group['engine_model']) . $labelSuffix;
+			$readers[$label] ??= [
+				'key' => $key,
+				'count' => 0,
+				'below' => false,
+				'provenance' => [],
+				'groups' => 0,
+			];
+			$readers[$label]['count'] += $group['count'];
+			$readers[$label]['groups'] += 1;
+			$readers[$label]['below'] = $readers[$label]['below'] || $group['below'];
+			$desc = implode('/', array_filter([$group['api'], $group['runtime_name']], static fn ($v) => $v !== null && $v !== ''));
+			if ($desc !== '') {
+				$readers[$label]['provenance'][$desc] = true;
+			}
+		}
+
+		$out = [];
+		foreach ($readers as $label => $reader) {
+			$title = null;
+			if ($reader['below']) {
+				$title = 'This runtime version is below the quality bar.';
+			} elseif ($reader['groups'] > 1 && $reader['provenance'] !== []) {
+				$title = 'Same reader, also recorded via ' . implode(' and ', array_keys($reader['provenance'])) . '.';
+			}
 			$out[] = CategoryRow::of(
-				$key,
-				OutcomeCatalog::readerName($group['engine'], $group['engine_model']) . $labelSuffix,
-				$group['count'],
-				$group['below'] ? 'This runtime version is below the quality bar.' : null,
-				$group['below'],
+				$keyPrefix . $label,
+				$label,
+				$reader['count'],
+				$title,
+				$reader['below'],
 			);
 		}
 
