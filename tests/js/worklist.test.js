@@ -60,8 +60,9 @@ describe('queueNote', () => {
 		expect(queueNote(0, 0, t)).toBe('Nothing is waiting.')
 	})
 
-	it('explains a stopped file when the queue is empty but attention is not', () => {
-		expect(queueNote(0, 1, t)).toBe('Nothing is waiting. 1 file(s) stopped and need a decision.')
+	it('speaks only for the queue: stopped files belong to the error block and the attention header', () => {
+		expect(queueNote(0, 1, t)).toBe('Nothing is waiting.')
+		expect(queueNote(0, 71, t)).toBe('Nothing is waiting.')
 	})
 
 	it('stays quiet while work is queued', () => {
