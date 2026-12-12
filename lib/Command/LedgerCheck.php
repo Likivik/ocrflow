@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\OcrFlow\Command;
 
+use OCA\OcrFlow\Service\RetryPolicy;
 use OCA\OcrFlow\Storage\Ledger;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -50,7 +51,23 @@ class LedgerCheck extends Command
 		$producedRelabel = (int) ($report['produced_relabel'] ?? 0);
 		$drift = $report['rows'];
 
-		if ($total === 0) {
+		// The attention header and the error card are one number only when
+		// every error code the ledger holds is worklist-visible: needs_fix and
+		// wait are actionable, redo lives in the worklist beside them. Any
+		// other verdict is counted in the card and absent from the list the
+		// header promises — two attention numbers, no explanation.
+		$mismatch = [];
+		$policy = new RetryPolicy();
+		foreach ($this->ledger->errorCodesInLedger() as $code => $count) {
+			$verdict = $policy->verdict((string) $code);
+			if ($verdict !== RetryPolicy::VERDICT_NEEDS_FIX
+				&& $verdict !== RetryPolicy::VERDICT_WAIT
+				&& $verdict !== RetryPolicy::VERDICT_REDO) {
+				$mismatch[] = ['code' => (string) $code, 'count' => (int) $count, 'verdict' => $verdict ?? '(unknown)'];
+			}
+		}
+
+		if ($total === 0 && $mismatch === []) {
 			$output->writeln(sprintf(
 				'<info>ocrflow: drift=0; produced_relabel=%d. The ledger agrees with the job rows.</info>',
 				$producedRelabel,
@@ -58,23 +75,42 @@ class LedgerCheck extends Command
 			return Command::SUCCESS;
 		}
 
-		$output->writeln(sprintf(
-			'<comment>drift=%d; produced_relabel=%d. %d file(s) where the ledger and the last settled job row disagree'
-			. ($total > count($drift) ? ' (showing ' . count($drift) . ')' : '') . ':</comment>',
-			$total,
-			$producedRelabel,
-			$total,
-		));
-		foreach ($drift as $row) {
+		if ($total === 0) {
 			$output->writeln(sprintf(
-				'  file %d: ledger %s (%s) · job %s (%s)',
-				$row['file_id'],
-				$row['ledger_status'],
-				$row['ledger_reason'] ?? '-',
-				$row['job_status'],
-				$row['job_reason'] ?? '-',
+				'<info>ocrflow: drift=0; produced_relabel=%d.</info>',
+				$producedRelabel,
 			));
+		} else {
+			$output->writeln(sprintf(
+				'<comment>drift=%d; produced_relabel=%d. %d file(s) where the ledger and the last settled job row disagree'
+				. ($total > count($drift) ? ' (showing ' . count($drift) . ')' : '') . ':</comment>',
+				$total,
+				$producedRelabel,
+				$total,
+			));
+			foreach ($drift as $row) {
+				$output->writeln(sprintf(
+					'  file %d: ledger %s (%s) · job %s (%s)',
+					$row['file_id'],
+					$row['ledger_status'],
+					$row['ledger_reason'] ?? '-',
+					$row['job_status'],
+					$row['job_reason'] ?? '-',
+				));
+			}
 		}
+
+		if ($mismatch !== []) {
+			foreach ($mismatch as $m) {
+				$output->writeln(sprintf(
+					'<comment>attention mismatch: %s (%d file(s)) has verdict %s — counted in the error block, absent from the worklist.</comment>',
+					$m['code'],
+					$m['count'],
+					$m['verdict'],
+				));
+			}
+		}
+
 		$output->writeln('Nothing was changed. A disagreement means a settle path forgot the ledger.');
 
 		return Command::FAILURE;

@@ -504,6 +504,35 @@ class Ledger
 	}
 
 	/**
+	 * Distinct error reason codes the ledger holds as settled file state, with counts.
+	 *
+	 * The attention header and the error card must be one number. They are only
+	 * one number when every error code the ledger holds is worklist-visible
+	 * (`needs_fix` or `wait`, plus `redo`); a code with any other verdict is
+	 * counted inside the error block but absent from the worklist, and the
+	 * panel would silently show two different attention numbers. This is the
+	 * query that lets `ledger:check` catch exactly that.
+	 *
+	 * @return array<string, int> code => count, biggest first
+	 */
+	public function errorCodesInLedger(): array
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('reason')
+			->selectAlias($qb->func()->count('*'), 'n')
+			->from(self::FILES)
+			->where($qb->expr()->eq('status', $qb->createNamedParameter(self::STATUS_DONE)))
+			->andWhere($qb->expr()->like('reason', $qb->createNamedParameter('error_%')))
+			->groupBy('reason');
+		$out = [];
+		foreach ($qb->executeQuery()->fetchAll() as $row) {
+			$out[(string) ($row['reason'] ?? '')] = (int) $row['n'];
+		}
+		arsort($out);
+		return $out;
+	}
+
+	/**
 	 * `etag = ?` or `etag IS NULL`. An unknown version never matches a known one,
 	 * in either direction: "we do not know which version this is" is not "this
 	 * version is already done".
