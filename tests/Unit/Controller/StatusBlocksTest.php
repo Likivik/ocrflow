@@ -272,7 +272,7 @@ class StatusBlocksTest extends TestCase
 
 		$produced = $this->controller($report)->index()->getData()['blocks'][4];
 
-		$this->assertSame('Generated PDFs (also OCRed)', $produced['label']);
+		$this->assertSame('Image-to-PDF, OCRed by OcrFlow', $produced['label']);
 		$this->assertSame(1, $produced['count']);
 		$this->assertSame('Google Cloud Vision', $produced['rows'][0]['label']);
 	}
@@ -321,7 +321,7 @@ class StatusBlocksTest extends TestCase
 		// read their document.
 		$blocks = $this->controller($this->liveReport())->index()->getData()['blocks'];
 
-		$this->assertSame('Files read by OCR', $blocks[2]['label']);
+		$this->assertSame('PDF, OCRed by OcrFlow', $blocks[2]['label']);
 		$this->assertSame('OCR found no text', $blocks[3]['label']);
 	}
 }
