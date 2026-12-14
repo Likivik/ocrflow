@@ -20,9 +20,9 @@ a target the panel must match.
 |---|---|---|---|
 | `not_processed` | Not processed yet | live files with no job and no ledger row | disk total − settled − live queue |
 | `queue` | In the queue | live files a worker has queued or claimed | `queued` + `claimed`, disjoint |
-| `read` | Files read by OCR | OCR ran and produced text | `skip_ocred_by_ocrflow` + blank `done` |
+| `read` | PDF, OCRed by OcrFlow | OCR ran and produced text | `skip_ocred_by_ocrflow` + blank `done` |
 | `no_text` | OCR found no text | OCR ran and found no text | `skip_ocred_by_ocrflow_found_nothing` |
-| `produced` | Generated PDFs (also OCRed) | PDFs written from images, then read | `skip_produced_by_ocrflow` |
+| `produced` | Image-to-PDF, OCRed by OcrFlow | PDFs written from images, then read | `skip_produced_by_ocrflow` |
 | `born_digital` | PDF, born digital | PDF already had a text layer | `skip_text_native` |
 | `image` | Classified as image | the classifier says this is a photo | `skip_classifier_says_photo` |
 | `error` | Can't read | the latest outcome is an error | every `error_*` code |

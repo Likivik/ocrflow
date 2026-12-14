@@ -71,12 +71,10 @@ export function nextOffset(loaded, total) {
  */
 export function queueNote(queueTotal, attention, t = (text) => text) {
 	const queue = Number(queueTotal) || 0
-	const stopped = Number(attention) || 0
 	if (queue > 0) {
 		return ''
 	}
-	if (stopped <= 0) {
-		return t('Nothing is waiting.')
-	}
-	return t('Nothing is waiting. {count} file(s) stopped and need a decision.', { count: stopped })
+	// Stopped files are not named here on purpose: the error block and the
+	// attention header own that number, and one count must have one home.
+	return t('Nothing is waiting.')
 }

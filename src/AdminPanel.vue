@@ -20,7 +20,8 @@
 			:reduce="(option) => option.value"
 			:disabled="busy"
 			:clearable="false"
-			:label="t('Engine')" />
+			placeholder="Engine"
+			label="label" />
 
 		<NcNoteCard v-if="engine === 'google'" type="warning">
 			{{ t('Google Cloud Vision receives a page image of every document. Files are not sent anywhere else.') }}
@@ -39,7 +40,8 @@
 			:options="groupOptions"
 			:reduce="(option) => option.value"
 			:disabled="busy"
-			:label="t('Groups')"
+			placeholder="Groups"
+			label="label"
 			:clearable="true" />
 
 		<h3 class="ocrflow-admin__heading">
@@ -127,7 +129,7 @@
 					:disabled="outcomesBusy"
 					:clearable="true"
 					:placeholder="t('Filter by reason')"
-					:label="t('Reason')" />
+					label="label" />
 
 				<div
 					v-for="row in outcomes.rows"

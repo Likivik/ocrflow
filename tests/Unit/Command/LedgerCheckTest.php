@@ -21,10 +21,11 @@ use Symfony\Component\Console\Tester\CommandTester;
  */
 class LedgerCheckTest extends TestCase
 {
-	private function tester(array $drift): CommandTester
+	private function tester(array $drift, array $ledgerErrorCodes = []): CommandTester
 	{
 		$queue = $this->createMock(Ledger::class);
 		$queue->method('ledgerDrift')->willReturn(['total' => count($drift), 'rows' => $drift]);
+		$queue->method('errorCodesInLedger')->willReturn($ledgerErrorCodes);
 
 		return new CommandTester(new LedgerCheck($queue));
 	}
@@ -66,6 +67,7 @@ class LedgerCheckTest extends TestCase
 			'produced_relabel' => 595,
 			'rows' => [],
 		]);
+		$queue->method('errorCodesInLedger')->willReturn([]);
 
 		$tester = new CommandTester(new LedgerCheck($queue));
 		$status = $tester->execute([]);
@@ -89,6 +91,7 @@ class LedgerCheckTest extends TestCase
 				'job_reason' => null,
 			]],
 		]);
+		$queue->method('errorCodesInLedger')->willReturn(['error_app_answered_5xx' => 1]);
 
 		$tester = new CommandTester(new LedgerCheck($queue));
 
@@ -112,6 +115,7 @@ class LedgerCheckTest extends TestCase
 				'job_reason' => 'skip_classifier_says_photo',
 			]],
 		]);
+		$queue->method('errorCodesInLedger')->willReturn([]);
 
 		$tester = new CommandTester(new LedgerCheck($queue));
 
@@ -134,5 +138,39 @@ class LedgerCheckTest extends TestCase
 
 		$this->assertSame(Command::FAILURE, $tester->execute([]));
 		$this->assertStringContainsString('(no ledger row)', $tester->getDisplay());
+	}
+
+	public function testAnErrorCodeOutsideTheWorklistFails(): void
+	{
+		// The attention header and the error card are one number only when
+		// every error code the ledger holds sits inside the worklist
+		// (needs_fix, wait or redo). A code with any other verdict is counted
+		// in the card and absent from the list the header promises: the panel
+		// would show two different attention numbers and say nothing.
+		$tester = $this->tester([], ['error_provider_unsupported_file' => 4]);
+
+		$status = $tester->execute([]);
+		$display = $tester->getDisplay();
+
+		$this->assertSame(Command::FAILURE, $status);
+		$this->assertStringContainsString('attention mismatch', $display);
+		$this->assertStringContainsString('error_provider_unsupported_file', $display);
+		$this->assertStringContainsString('4 file(s)', $display);
+		$this->assertStringContainsString('Nothing was changed', $display);
+	}
+
+	public function testEveryLedgerErrorCodeWorklistVisibleExitsZero(): void
+	{
+		// needs_fix and wait are actionable, redo lives in the worklist too:
+		// all three are visible under the attention header.
+		$tester = $this->tester([], [
+			'error_worker_died' => 2,
+			'error_app_answered_5xx' => 69,
+		]);
+
+		$status = $tester->execute([]);
+
+		$this->assertSame(Command::SUCCESS, $status);
+		$this->assertStringNotContainsString('attention mismatch', $tester->getDisplay());
 	}
 }

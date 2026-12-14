@@ -126,7 +126,7 @@ class StatusBlocksTest extends TestCase
 		$this->assertNull($rows[0]['title']);
 	}
 
-	public function testTwoApisOfOneProviderGetDistinctRowKeys(): void
+	public function testTwoApisOfOneProviderPrintOneRowWithTheProvenanceInTheTitle(): void
 	{
 		$report = $this->liveReport();
 		$report['read_by_engine'] = [
@@ -137,10 +137,11 @@ class StatusBlocksTest extends TestCase
 
 		$rows = $this->controller($report)->index()->getData()['blocks'][2]['rows'];
 
-		$this->assertCount(2, $rows);
-		$this->assertNotSame($rows[0]['key'], $rows[1]['key']);
+		$this->assertCount(1, $rows);
 		$this->assertSame('Google Cloud Vision', $rows[0]['label']);
-		$this->assertSame('Google Cloud Vision', $rows[1]['label']);
+		$this->assertSame(3, $rows[0]['count']);
+		$this->assertStringContainsString('google.cloud.vision_v1', $rows[0]['title']);
+		$this->assertStringContainsString('google.cloud.vision_v2', $rows[0]['title']);
 	}
 
 	public function testAbsentFactsAreNotPlaceheld(): void
@@ -271,7 +272,7 @@ class StatusBlocksTest extends TestCase
 
 		$produced = $this->controller($report)->index()->getData()['blocks'][4];
 
-		$this->assertSame('Generated PDFs (also OCRed)', $produced['label']);
+		$this->assertSame('Image-to-PDF, OCRed by OcrFlow', $produced['label']);
 		$this->assertSame(1, $produced['count']);
 		$this->assertSame('Google Cloud Vision', $produced['rows'][0]['label']);
 	}
@@ -320,7 +321,7 @@ class StatusBlocksTest extends TestCase
 		// read their document.
 		$blocks = $this->controller($this->liveReport())->index()->getData()['blocks'];
 
-		$this->assertSame('Files read by OCR', $blocks[2]['label']);
+		$this->assertSame('PDF, OCRed by OcrFlow', $blocks[2]['label']);
 		$this->assertSame('OCR found no text', $blocks[3]['label']);
 	}
 }

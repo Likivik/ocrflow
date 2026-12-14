@@ -231,9 +231,9 @@ final class RetryPolicy
 	public const BLOCKS = [
 		'not_processed' => 'Not processed yet',
 		'queue' => 'In the queue',
-		'read' => 'Files read by OCR',
+		'read' => 'PDF, OCRed by OcrFlow',
 		'no_text' => 'OCR found no text',
-		'produced' => 'Generated PDFs (also OCRed)',
+		'produced' => 'Image-to-PDF, OCRed by OcrFlow',
 		'born_digital' => 'PDF, born digital',
 		'image' => 'Classified as image',
 		'error' => 'Can\'t read',
