@@ -25,7 +25,10 @@
 			     door opens its own expansion beneath the row. -->
 			<button
 				type="button"
-				class="ocrflow-panel__summary-card ocrflow-panel__summary-card--error ocrflow-panel__summary-card--toggle"
+								:class="summary.attention > 0
+					? 'ocrflow-panel__summary-card--warning'
+					: 'ocrflow-panel__summary-card--clear'"
+				class="ocrflow-panel__summary-card ocrflow-panel__summary-card--toggle"
 				aria-controls="ocrflow-panel-attention"
 				:aria-expanded="attentionOpen ? 'true' : 'false'"
 				@click="attentionOpen = !attentionOpen">
@@ -1087,7 +1090,7 @@ export default {
 }
 
 .ocrflow-panel__attention{
-	margin-top: calc(var(--default-grid-baseline, 4px) * 2);
+	margin-top: calc(var(--default-grid-baseline, 4px) * 3);
 }
 
 /* The rows scroll, the controls above them do not: tabs and "select all shown"
@@ -1222,10 +1225,27 @@ export default {
 	background: var(--color-background-hover);
 }
 
-/* Dark yellow, not red: attention is a warning about files, not a
-   failure of the app, and the app's own warning tone says exactly that. */
-.ocrflow-panel__summary-card--error{
-	background: var(--color-warning-hover, #6b5900);
+/* Attention is a warning about files, not a failure of the app. The
+   card carries its meaning in the fill, so the fill must never argue
+   with its own text: dark ink on the amber, light on the green. The
+   toggle rule's `color: inherit` outranks a single class, so the ink
+   is restated at the toggle's own specificity. */
+.ocrflow-panel__summary-card--warning,
+.ocrflow-panel__summary-card--warning.ocrflow-panel__summary-card--toggle{
+	background: var(--color-warning, #a88200);
+	color: #000;
+}
+
+.ocrflow-panel__summary-card--clear,
+.ocrflow-panel__summary-card--clear.ocrflow-panel__summary-card--toggle{
+	background: var(--color-success, #2d7b41);
+	color: #fff;
+}
+
+.ocrflow-panel__summary-card--warning .ocrflow-panel__summary-label,
+.ocrflow-panel__summary-card--clear .ocrflow-panel__summary-label{
+	color: inherit;
+	opacity: 0.75;
 }
 
 .ocrflow-panel__summary-count{
@@ -1250,6 +1270,18 @@ export default {
 	background: var(--color-background-dark, var(--color-background-hover));
 }
 
+/* The toned cards keep their tone on hover — a tint one step darker,
+   never the generic hover wash that would erase the state. */
+.ocrflow-panel__summary-card--warning.ocrflow-panel__summary-card--toggle:hover,
+.ocrflow-panel__summary-card--warning.ocrflow-panel__summary-card--toggle:focus-visible{
+	background: var(--color-warning-hover, #6b5900);
+}
+
+.ocrflow-panel__summary-card--clear.ocrflow-panel__summary-card--toggle:hover,
+.ocrflow-panel__summary-card--clear.ocrflow-panel__summary-card--toggle:focus-visible{
+	background: var(--color-success-hover, #1f5f33);
+}
+
 .ocrflow-panel__summary-card--toggle .ocrflow-panel__chevron{
 	margin-top: auto;
 	align-self: flex-end;
@@ -1257,6 +1289,7 @@ export default {
 
 .ocrflow-panel__processed{
 	margin-top: calc(var(--default-grid-baseline, 4px) * 3);
+	margin-bottom: calc(var(--default-grid-baseline, 4px) * 3);
 }
 
 /* --- the report: six blocks of files ------------------------------------- */
@@ -1277,7 +1310,7 @@ export default {
 	display: flex;
 	align-items: flex-end;
 	gap: calc(var(--default-grid-baseline, 4px) * 2);
-	margin-top: calc(var(--default-grid-baseline, 4px) * 2);
+	margin-top: calc(var(--default-grid-baseline, 4px) * 4);
 }
 
 .ocrflow-panel__batch{
