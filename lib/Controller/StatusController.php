@@ -71,6 +71,14 @@ class StatusController extends OCSController
 		$report = $this->panelReport->forUser($this->uid());
 		$blocks = $this->blocks($report);
 
+		// The cards ask for their own slice of every grouping: the Processed
+		// card must not show error rows, the attention card must not show
+		// successes. An unknown scope falls back to the full view.
+		$scope = (string) ($this->request->getParam('scope') ?? 'all');
+		if (!in_array($scope, ['all', 'processed', 'attention'], true)) {
+			$scope = 'all';
+		}
+
 		return new DataResponse([
 			'queue' => $this->jobStore->counts(),
 			// "Skipped" is six decisions, not one: a photo, a born-digital
@@ -84,7 +92,7 @@ class StatusController extends OCSController
 			// The three numbers the simple view shows. The server owns
 			// "processed": the client must never add counts locally and drift.
 			'summary' => $this->summary($report, $blocks),
-			'views' => $this->views($report),
+			'views' => $this->views($report, $scope),
 			// The button's own numbers, next to the counts they belong to:
 			// how many it takes, what is left of the day, and what the last
 			// month says a file costs.
@@ -107,15 +115,30 @@ class StatusController extends OCSController
 	 * rows add up to the total, so a person can switch the grouping without
 	 * the number they were looking at changing meaning.
 	 *
+	 * A scope narrows every grouping to one card's slice of the library:
+	 * `processed` keeps the five successful states, `attention` keeps the
+	 * problems and the waiting files, `all` keeps everything. The two scoped
+	 * views together still partition the same total — that is what makes it
+	 * safe for two cards to show two different slices of one library.
+	 *
 	 * @param array<string, mixed> $report
 	 * @return array<string, list<array<string, mixed>>>
 	 */
-	private function views(array $report): array
+	private function views(array $report, string $scope = 'all'): array
 	{
 		$byCode = is_array($report['by_code'] ?? null) ? $report['by_code'] : [];
 		$queue = (int) ($report['queue']['queued'] ?? 0) + (int) ($report['queue']['claimed'] ?? 0);
 		$never = (int) ($report['never_processed'] ?? 0);
 		$waiting = $never + $queue;
+
+		$policy = new RetryPolicy();
+		$inScope = static function (string $block) use ($scope): bool {
+			return match ($scope) {
+				'processed' => in_array($block, ['read', 'no_text', 'produced', 'born_digital', 'image'], true),
+				'attention' => in_array($block, ['not_processed', 'queue', 'error'], true),
+				default => true,
+			};
+		};
 
 		$blockCount = static function (string $block) use ($byCode): int {
 			$policy = new RetryPolicy();
@@ -135,45 +158,82 @@ class StatusController extends OCSController
 			'children' => $children,
 		];
 
-		$outcome = [
-			$row('not_processed', RetryPolicy::BLOCKS['not_processed'], $never),
-			$row('queue', RetryPolicy::BLOCKS['queue'], $queue),
-			$row('error', RetryPolicy::BLOCKS['error'], $blockCount('error')),
-			$row('read', RetryPolicy::BLOCKS['read'], $blockCount('read')),
-			$row('no_text', RetryPolicy::BLOCKS['no_text'], $blockCount('no_text')),
-			$row('produced', RetryPolicy::BLOCKS['produced'], $blockCount('produced')),
-			$row('born_digital', RetryPolicy::BLOCKS['born_digital'], $blockCount('born_digital')),
-			$row('image', RetryPolicy::BLOCKS['image'], $blockCount('image')),
+		$outcomeBlocks = [
+			'not_processed' => 'not_processed',
+			'queue' => 'queue',
+			'error' => 'error',
+			'read' => 'read',
+			'no_text' => 'no_text',
+			'produced' => 'produced',
+			'born_digital' => 'born_digital',
+			'image' => 'image',
 		];
+		$outcome = [];
+		foreach ($outcomeBlocks as $id => $block) {
+			if (!$inScope($block)) {
+				continue;
+			}
+			$count = in_array($block, ['not_processed', 'queue'], true)
+				? ($block === 'not_processed' ? $never : $queue)
+				: $blockCount($block);
+			$outcome[] = $row($id, RetryPolicy::BLOCKS[$id], $count);
+		}
 
-		$how = [
-			$row('ocr', 'OCRed by OcrFlow', $blockCount('read') + $blockCount('produced')),
-			$row('native', 'Already had text', $blockCount('born_digital')),
-			$row('none', 'No OCR text', $blockCount('error') + $blockCount('image') + $blockCount('no_text') + $waiting),
-		];
+		// A facet row survives only if at least one of its members belongs
+		// to the requested scope; an empty row would read as "zero files",
+		// which is a different claim than "these files are on the other card".
+		$how = [];
+		if ($inScope('read') || $inScope('produced')) {
+			$how[] = $row('ocr', 'OCRed by OcrFlow',
+				($inScope('read') ? $blockCount('read') : 0) + ($inScope('produced') ? $blockCount('produced') : 0));
+		}
+		if ($inScope('born_digital')) {
+			$how[] = $row('native', 'Already had text', $blockCount('born_digital'));
+		}
+		if ($inScope('no_text') || $inScope('error') || $inScope('image') || $inScope('not_processed')) {
+			$how[] = $row('none', 'No OCR text',
+				($inScope('no_text') ? $blockCount('no_text') : 0)
+				+ ($inScope('image') ? $blockCount('image') : 0)
+				+ ($inScope('error') ? $blockCount('error') : 0)
+				+ ($inScope('not_processed') ? $waiting : 0));
+		}
 
 		// The source is the file the person put in Nextcloud. A PDF we wrote
 		// from an image is a result, not a source: counting it as PDF would
 		// invent a scan that never existed. A no-text file cannot be split
 		// back into PDF and image from the ledger's code alone, so it gets
 		// its own row rather than being counted as the wrong source.
-		$source = [
-			$row('pdf', 'PDF', $blockCount('read') + $blockCount('born_digital')),
-			$row('image', 'Image', $blockCount('image') + $blockCount('produced')),
-			$row('no_text', 'No text found', $blockCount('no_text')),
-			$row('unknown', 'Unknown', $blockCount('error')),
-			$row('not_processed', RetryPolicy::BLOCKS['not_processed'], $waiting),
-		];
+		$source = [];
+		if ($inScope('read') || $inScope('born_digital')) {
+			$source[] = $row('pdf', 'PDF',
+				($inScope('read') ? $blockCount('read') : 0) + ($inScope('born_digital') ? $blockCount('born_digital') : 0));
+		}
+		if ($inScope('image') || $inScope('produced')) {
+			$source[] = $row('image', 'Image',
+				($inScope('image') ? $blockCount('image') : 0) + ($inScope('produced') ? $blockCount('produced') : 0));
+		}
+		if ($inScope('no_text')) {
+			$source[] = $row('no_text', 'No text found', $blockCount('no_text'));
+		}
+		if ($inScope('error')) {
+			$source[] = $row('unknown', 'Unknown', $blockCount('error'));
+		}
+		if ($inScope('not_processed')) {
+			$source[] = $row('not_processed', RetryPolicy::BLOCKS['not_processed'], $waiting);
+		}
 
 		$folders = [];
 		foreach (is_array($report['by_folder'] ?? null) ? $report['by_folder'] : [] as $entry) {
 			$folder = (string) ($entry['folder'] ?? '(root)');
-			$folders[$folder] ??= ['count' => 0, 'children' => []];
 			$code = $entry['code'] ?? null;
-			$policy = new RetryPolicy();
+			$block = $policy->blockOf($code === null ? null : (string) $code);
+			if (!$inScope($block)) {
+				continue;
+			}
+			$folders[$folder] ??= ['count' => 0, 'children' => []];
 			$folders[$folder]['children'][] = $row(
 				(string) ($code ?? 'read'),
-				RetryPolicy::BLOCKS[$policy->blockOf($code === null ? null : (string) $code)] ?? (string) $code,
+				RetryPolicy::BLOCKS[$block] ?? (string) $code,
 				(int) ($entry['count'] ?? 0),
 			);
 			$folders[$folder]['count'] += (int) ($entry['count'] ?? 0);
@@ -182,21 +242,26 @@ class StatusController extends OCSController
 		foreach ($folders as $folder => $data) {
 			$folderRows[] = $row($folder, $folder, $data['count'], $data['children']);
 		}
-		$folderRows[] = $row('not_processed', RetryPolicy::BLOCKS['not_processed'], $waiting);
+		if ($inScope('not_processed')) {
+			$folderRows[] = $row('not_processed', RetryPolicy::BLOCKS['not_processed'], $waiting);
+		}
 
 		$readers = [];
 		foreach (is_array($report['by_engine'] ?? null) ? $report['by_engine'] : [] as $entry) {
 			$engine = $entry['engine'] ?? null;
+			$code = $entry['code'] ?? null;
+			$block = $policy->blockOf($code === null ? null : (string) $code);
+			if (!$inScope($block)) {
+				continue;
+			}
 			$reader = OutcomeCatalog::readerName(
 				$engine === null ? null : (string) $engine,
 				isset($entry['engine_model']) && $entry['engine_model'] !== '' ? (string) $entry['engine_model'] : null,
 			);
 			$readers[$reader] ??= ['count' => 0, 'children' => []];
-			$code = $entry['code'] ?? null;
-			$policy = new RetryPolicy();
 			$readers[$reader]['children'][] = $row(
 				(string) ($code ?? 'read'),
-				RetryPolicy::BLOCKS[$policy->blockOf($code === null ? null : (string) $code)] ?? (string) $code,
+				RetryPolicy::BLOCKS[$block] ?? (string) $code,
 				(int) ($entry['count'] ?? 0),
 			);
 			$readers[$reader]['count'] += (int) ($entry['count'] ?? 0);
@@ -205,12 +270,14 @@ class StatusController extends OCSController
 		foreach ($readers as $reader => $data) {
 			$engineRows[] = $row($reader, $reader, $data['count'], $data['children']);
 		}
-		$engineRows[] = $row(
-			'waiting',
-			RetryPolicy::BLOCKS['not_processed'],
-			$waiting,
-			[$row('not_processed', RetryPolicy::BLOCKS['not_processed'], $waiting)],
-		);
+		if ($inScope('not_processed')) {
+			$engineRows[] = $row(
+				'waiting',
+				RetryPolicy::BLOCKS['not_processed'],
+				$waiting,
+				[$row('not_processed', RetryPolicy::BLOCKS['not_processed'], $waiting)],
+			);
+		}
 
 		return [
 			'outcome' => self::descending($outcome),

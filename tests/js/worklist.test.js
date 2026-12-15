@@ -5,7 +5,7 @@
 // they are the part worth pinning: dedupe, offset math, query shape.
 
 import { describe, expect, it } from 'vitest'
-import { mergePages, nextOffset, pageQuery, queueNote, rowKey } from '../../src/lib/worklist.js'
+import { blockOfCode, groupOfRow, mergePages, nextOffset, pageQuery, queueNote, rowKey, topFolder } from '../../src/lib/worklist.js'
 
 const row = (id, origin = 'job') => ({ id, origin, path: 'alice/files/' + origin + '-' + id + '.pdf' })
 
@@ -67,5 +67,53 @@ describe('queueNote', () => {
 
 	it('stays quiet while work is queued', () => {
 		expect(queueNote(3, 0, t)).toBe('')
+	})
+})
+
+describe('blockOfCode', () => {
+	it('mirrors the server: no code means read, anything unknown means error', () => {
+		expect(blockOfCode('')).toBe('read')
+		expect(blockOfCode('skip_ocred_by_ocrflow')).toBe('read')
+		expect(blockOfCode('skip_text_native')).toBe('born_digital')
+		expect(blockOfCode('skip_classifier_says_photo')).toBe('image')
+		expect(blockOfCode('skip_ocred_by_ocrflow_found_nothing')).toBe('no_text')
+		expect(blockOfCode('skip_produced_by_ocrflow')).toBe('produced')
+		expect(blockOfCode('skip_file_type_unsupported')).toBe('error')
+		expect(blockOfCode('error_provider_timed_out')).toBe('error')
+		expect(blockOfCode('something_this_version_never_saw')).toBe('error')
+	})
+})
+
+describe('topFolder', () => {
+	it('answers the first folder, or the root marker for loose files', () => {
+		expect(topFolder('Scans/2026/scan.pdf')).toBe('Scans')
+		expect(topFolder('Work/Scans/a.pdf')).toBe('Work')
+		expect(topFolder('loose.pdf')).toBe('(root)')
+		expect(topFolder('')).toBe('(root)')
+	})
+})
+
+describe('groupOfRow', () => {
+	const row = (path, code) => ({ path, code })
+
+	it('groups attention rows by outcome through their code', () => {
+		expect(groupOfRow(row('Scans/a.pdf', 'error_file_broken'), 'outcome')).toBe('error')
+	})
+
+	it('groups by the folder the file lives in', () => {
+		expect(groupOfRow(row('Work/Scans/a.pdf', 'error_file_broken'), 'folder')).toBe('Work')
+		expect(groupOfRow(row('loose.pdf', 'error_file_broken'), 'folder')).toBe('(root)')
+	})
+
+	it('knows attention rows are all handled the same way: nothing was added', () => {
+		expect(groupOfRow(row('Scans/a.pdf', 'error_file_broken'), 'how')).toBe('none')
+	})
+
+	it('maps a failed read to an unknown source', () => {
+		expect(groupOfRow(row('Scans/a.pdf', 'error_file_broken'), 'source')).toBe('unknown')
+	})
+
+	it('answers null for facets the rows cannot know, like the reader', () => {
+		expect(groupOfRow(row('Scans/a.pdf', 'error_file_broken'), 'engine')).toBeNull()
 	})
 })

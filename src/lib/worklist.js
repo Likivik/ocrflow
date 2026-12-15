@@ -78,3 +78,56 @@ export function queueNote(queueTotal, attention, t = (text) => text) {
 	// attention header own that number, and one count must have one home.
 	return t('Nothing is waiting.')
 }
+
+// The client-side mirror of OutcomeCatalog::blockOf(): which summary block a
+// ledger code belongs to. No code means the file was simply read; a code this
+// version has never seen behaves like every other failure — 'error'.
+const CODE_BLOCKS = {
+	skip_text_native: 'born_digital',
+	skip_classifier_says_photo: 'image',
+	skip_ocred_by_ocrflow: 'read',
+	skip_ocred_by_ocrflow_found_nothing: 'no_text',
+	skip_produced_by_ocrflow: 'produced',
+	skip_file_type_unsupported: 'error',
+}
+
+export function blockOfCode(code) {
+	const canonical = (code ?? '').toString()
+	if (canonical === '') {
+		return 'read'
+	}
+	return CODE_BLOCKS[canonical] ?? 'error'
+}
+
+// The folder a row is grouped under: the first path segment, or the root
+// marker the server uses for files sitting directly in the user's root.
+export function topFolder(path) {
+	const value = (path ?? '').toString()
+	const slash = value.indexOf('/')
+	if (slash <= 0) {
+		return '(root)'
+	}
+	return value.slice(0, slash)
+}
+
+/**
+ * Which group of a facet an attention row belongs to, or null when the rows
+ * cannot know — a failed row never recorded a reader, so the Reader facet
+ * offers nothing to filter by. Attention rows are all failures: their outcome
+ * is always the error block, their handling is always "no OCR text", and
+ * their source is always unknown.
+ */
+export function groupOfRow(row, facet) {
+	switch (facet) {
+		case 'outcome':
+			return blockOfCode(row?.code)
+		case 'how':
+			return 'none'
+		case 'source':
+			return 'unknown'
+		case 'folder':
+			return topFolder(row?.path)
+		default:
+			return null
+	}
+}

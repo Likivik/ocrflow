@@ -2,6 +2,7 @@
 	"translations": {
 		"Queue": "Очередь",
 		"Nothing has been queued yet.": "Пока ничего не поставлено в очередь.",
+	"Nothing has been processed yet.": "Пока ничего не обработано.",
 		"Scan a folder": "Сканировать папку",
 		"Folder path, relative to your files": "Путь к папке относительно ваших файлов",
 		"Queueing…": "В очередь…",

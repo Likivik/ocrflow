@@ -61,6 +61,28 @@
 						placeholder="Scans/2026" />
 				</div>
 
+				<!-- The groupings the detailed view used to own, one card at a
+				     time. A group bar here is a filter: tap it and the list
+				     below keeps only that group's files. The Reader facet is
+				     absent on purpose — a failed row never recorded a reader,
+				     so its bars could not filter anything. -->
+				<div class="ocrflow-panel__groupby">
+					<label class="ocrflow-panel__group">
+						<span>{{ t('Group by') }}</span>
+						<select v-model="attentionGroupBy">
+							<option v-for="option in attentionFacets" :key="option.id" :value="option.id">
+								{{ option.label }}
+							</option>
+						</select>
+					</label>
+					<GroupBars
+						:rows="attentionGroupRows"
+						clickable
+						:active-id="attentionGroup"
+						hide-empty
+						@select="attentionGroup = $event" />
+				</div>
+
 				<div class="ocrflow-panel__list-head">
 					<NcCheckboxRadioSwitch
 						type="checkbox"
@@ -146,50 +168,49 @@
 				<span class="ocrflow-panel__summary-count">{{ summary.not_processed }}</span>
 				<span class="ocrflow-panel__summary-label">{{ t('Not processed yet') }}</span>
 			</div>
-			<div class="ocrflow-panel__summary-card">
+			<!-- The Processed card is a door now: the detailed view's groupings
+			     live under it, scoped to the successful set by the server. -->
+			<button
+				type="button"
+				class="ocrflow-panel__summary-card ocrflow-panel__summary-card--toggle"
+				aria-controls="ocrflow-panel-processed"
+				:aria-expanded="processedOpen ? 'true' : 'false'"
+				@click="toggleProcessed">
 				<span class="ocrflow-panel__summary-count">{{ summary.processed }}</span>
 				<span class="ocrflow-panel__summary-label">{{ t('Processed') }}</span>
-			</div>
+				<span class="ocrflow-panel__chevron" :class="{ 'is-open': processedOpen }" aria-hidden="true" />
+			</button>
 		</section>
+
+		<div v-if="processedOpen" id="ocrflow-panel-processed" class="ocrflow-panel__processed">
+			<p v-if="processedLoading" class="ocrflow-panel__empty">
+				{{ t('Reading your files…') }}
+			</p>
+			<p v-else-if="!processedGroupRows.length" class="ocrflow-panel__empty">
+				{{ t('Nothing has been processed yet.') }}
+			</p>
+			<template v-else>
+				<label class="ocrflow-panel__group">
+					<span>{{ t('Group by') }}</span>
+					<select v-model="processedGroupBy">
+						<option v-for="option in groupOptions" :key="option.id" :value="option.id">
+							{{ option.label }}
+						</option>
+					</select>
+				</label>
+				<!-- Counts, not rows: this panel is the truth about the files,
+				     and browsing the files themselves is the Files app's job. -->
+				<GroupBars :rows="processedGroupRows" hide-empty />
+			</template>
+		</div>
 
 		<h3 class="ocrflow-panel__heading">
 			{{ t('Queue') }}
 		</h3>
 		<p v-if="queueNote" class="ocrflow-panel__hint">{{ queueNote }}</p>
-		<div class="ocrflow-panel__view-controls">
-			<NcButton variant="tertiary" @click="detailOpen = !detailOpen">
-				{{ detailOpen ? t('Simple view') : t('Detailed view') }}
-			</NcButton>
-			<label v-if="detailOpen" class="ocrflow-panel__group">
-				<span>{{ t('Group by') }}</span>
-				<select v-model="groupBy">
-					<option v-for="option in groupOptions" :key="option.id" :value="option.id">
-						{{ option.label }}
-					</option>
-				</select>
-			</label>
-		</div>
-
-		<div v-if="detailOpen" class="ocrflow-panel__detail">
-			<div v-for="row in detailRows" :key="row.id" class="ocrflow-panel__detail-row">
-				<div class="ocrflow-panel__detail-head">
-					<span>{{ t(row.label) }}</span>
-					<span class="ocrflow-panel__count">{{ row.count }}</span>
-				</div>
-				<div v-if="row.children && row.children.length" class="ocrflow-panel__detail-children">
-					<span v-for="(child, index) in row.children" :key="index">
-						{{ t(child.label) }} {{ child.count }}
-					</span>
-				</div>
-			</div>
-			<p v-if="!detailRows.length" class="ocrflow-panel__empty">
-				{{ t('Nothing has been queued yet.') }}
-			</p>
-		</div>
-
 		<!-- The simple view: eight blocks, each with the rows that add up to it.
-		     Everything comes from the server as-is — the panel never decides what
-		     a number means. -->
+	     Everything comes from the server as-is — the panel never decides what
+	     a number means. -->
 		<section
 			v-for="block in visibleBlocks"
 			:key="block.id"
@@ -285,11 +306,12 @@
 </template>
 
 <script>
-import { mergePages, nextOffset, pageQuery, queueNote } from './lib/worklist.js'
+import { groupOfRow, mergePages, nextOffset, pageQuery, queueNote, rowKey } from './lib/worklist.js'
 import axios from '@nextcloud/axios'
 import { t as translate } from '@nextcloud/l10n'
 import BlockRows from './components/BlockRows.vue'
 import FileRows from './components/FileRows.vue'
+import GroupBars from './components/GroupBars.vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
@@ -313,7 +335,7 @@ const BUCKETS = [
 
 export default {
 	name: 'OcrFlowPanel',
-	components: { BlockRows, FileRows, NcButton, NcCheckboxRadioSwitch, NcDialog, NcNoteCard, NcTextField },
+	components: { BlockRows, FileRows, GroupBars, NcButton, NcCheckboxRadioSwitch, NcDialog, NcNoteCard, NcTextField },
 	data() {
 		return {
 			pollTimer: null,
@@ -321,8 +343,15 @@ export default {
 			blocks: [],
 			summary: { attention: 0, not_processed: 0, processed: 0 },
 			views: { outcome: [], how: [], source: [], folder: [], engine: [] },
-			detailOpen: false,
-			groupBy: 'outcome',
+			// Scoped groupings, fetched when a card first opens: the Processed
+			// card must not show error rows, the attention card must not show
+			// successes — the server owns that split, the panel only renders it.
+			scopedViews: {},
+			processedOpen: false,
+			processedLoading: false,
+			processedGroupBy: 'outcome',
+			attentionGroupBy: 'outcome',
+			attentionGroup: null,
 			folder: '',
 			busy: false,
 			error: '',
@@ -378,17 +407,8 @@ export default {
 		}
 	},
 	computed: {
-		detailRows() {
-			return this.views[this.groupBy] ?? []
-		},
 		visibleBlocks() {
-			return this.detailOpen ? [] : this.blocks
-		},
-		queueTotal() {
-			return (Number(this.counts?.queued) || 0) + (Number(this.counts?.claimed) || 0)
-		},
-		queueNote() {
-			return queueNote(this.queueTotal, Number(this.summary?.attention) || 0, this.t.bind(this))
+			return this.blocks
 		},
 		groupOptions() {
 			return [
@@ -398,6 +418,25 @@ export default {
 				{ id: 'folder', label: this.t('Folder') },
 				{ id: 'engine', label: this.t('Reader') },
 			]
+		},
+		attentionFacets() {
+			// A failed row never recorded a reader, so Reader bars could not
+			// filter the rows beneath them — the facet would be a lie.
+			return this.groupOptions.filter((option) => option.id !== 'engine')
+		},
+		attentionGroupRows() {
+			const rows = this.scopedViews.attention?.[this.attentionGroupBy] ?? []
+			return rows.filter((row) => (Number(row.count) || 0) > 0)
+		},
+		processedGroupRows() {
+			const rows = this.scopedViews.processed?.[this.processedGroupBy] ?? []
+			return rows.filter((row) => (Number(row.count) || 0) > 0)
+		},
+		queueTotal() {
+			return (Number(this.counts?.queued) || 0) + (Number(this.counts?.claimed) || 0)
+		},
+		queueNote() {
+			return queueNote(this.queueTotal, Number(this.summary?.attention) || 0, this.t.bind(this))
 		},
 		// Whatever the queue reports, rendered as-is: hardcoding the status list
 		// here would silently drop a new state ("claimed" was added that way).
@@ -413,10 +452,16 @@ export default {
 			return this.activeFilter !== 'all' || this.pathQuery.trim() !== ''
 		},
 		visibleRows() {
-			// Already filtered and ordered by the server: what is loaded is
-			// what matches. Client-side filtering here would let the chips and
-			// the heading disagree again.
-			return this.mineRows
+			// The chips and the search narrow what the server sends; the group
+			// bars narrow what is shown of it. When a group is active, rows the
+			// facet cannot place (an unknown reader, say) stay hidden — a
+			// filter that shows unfiltered rows is not a filter.
+			if (this.attentionGroup === null) {
+				return this.mineRows
+			}
+			return this.mineRows.filter(
+				(row) => groupOfRow(row, this.attentionGroupBy) === this.attentionGroup,
+			)
 		},
 		selectedRows() {
 			return this.mineRows.filter((row) => this.selected.includes(this.rowKey(row)))
@@ -519,6 +564,26 @@ export default {
 		},
 		activeFilter() {
 			this.loadMine()
+		},
+		// A group id belongs to the facet it was picked in: switching facets
+		// must not keep filtering by an id the new facet has never heard of.
+		attentionGroupBy() {
+			this.attentionGroup = null
+			this.loadScopedViews('attention')
+		},
+		attentionOpen(open) {
+			if (open) {
+				this.attentionGroup = null
+				this.loadScopedViews('attention')
+			}
+		},
+		processedGroupBy() {
+			this.loadScopedViews('processed')
+		},
+		processedOpen(open) {
+			if (open) {
+				this.loadScopedViews('processed')
+			}
 		},
 	},
 	mounted() {
@@ -933,6 +998,36 @@ export default {
 				await this.loadMine({ quiet: true })
 			}
 		},
+		async toggleProcessed() {
+			this.processedOpen = !this.processedOpen
+			if (this.processedOpen) {
+				await this.loadScopedViews('processed')
+			}
+		},
+		// One scope, cached: the groupings a card shows come from the server
+		// with the scope applied, so the card can never drift into showing
+		// another card's files. Cached per scope — reopening a card replays
+		// what it read, and the poll refreshes the numbers it owns.
+		async loadScopedViews(scope) {
+			if (this.scopedViews[scope]) {
+				return
+			}
+			if (scope === 'processed') {
+				this.processedLoading = true
+			}
+			try {
+				const { data } = await axios.get(`${BASE}/status?scope=${scope}`, { headers: { 'OCS-APIRequest': 'true' } })
+				this.scopedViews = { ...this.scopedViews, [scope]: data?.ocs?.data?.views ?? {} }
+			} catch (e) {
+				// A failed grouping read leaves the expansion saying so, not
+				// showing numbers it invented.
+				this.scopedViews = { ...this.scopedViews, [scope]: {} }
+			} finally {
+				if (scope === 'processed') {
+					this.processedLoading = false
+				}
+			}
+		},
 		async refresh() {
 			this.busy = true
 			this.error = ''
@@ -1226,12 +1321,32 @@ export default {
 	color: var(--color-text-maxcontrast);
 }
 
-.ocrflow-panel__view-controls{
+.ocrflow-panel__summary-card--toggle{
+	text-align: left;
+	border: 0;
+	font: inherit;
+	color: inherit;
+	cursor: pointer;
+}
+
+.ocrflow-panel__summary-card--toggle:hover{
+	background: var(--color-background-dark, var(--color-background-hover));
+}
+
+.ocrflow-panel__summary-card--toggle .ocrflow-panel__chevron{
+	margin-top: auto;
+	align-self: flex-end;
+}
+
+.ocrflow-panel__processed{
+	margin-top: calc(var(--default-grid-baseline, 4px) * 3);
+}
+
+.ocrflow-panel__groupby{
 	display: flex;
-	align-items: center;
-	gap: calc(var(--default-grid-baseline, 4px) * 3);
-	flex-wrap: wrap;
-	margin-bottom: calc(var(--default-grid-baseline, 4px) * 3);
+	flex-direction: column;
+	gap: calc(var(--default-grid-baseline, 4px) * 2);
+	margin: calc(var(--default-grid-baseline, 4px) * 2) 0;
 }
 
 .ocrflow-panel__group{
@@ -1239,34 +1354,6 @@ export default {
 	align-items: center;
 	gap: var(--default-grid-baseline, 4px);
 	color: var(--color-text-maxcontrast);
-}
-
-.ocrflow-panel__detail{
-	display: flex;
-	flex-direction: column;
-	gap: calc(var(--default-grid-baseline, 4px) * 2);
-}
-
-.ocrflow-panel__detail-row{
-	padding: calc(var(--default-grid-baseline, 4px) * 3);
-	border-radius: var(--border-radius-large, 8px);
-	background: var(--color-background-hover);
-}
-
-.ocrflow-panel__detail-head{
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: calc(var(--default-grid-baseline, 4px) * 2);
-}
-
-.ocrflow-panel__detail-children{
-	display: flex;
-	flex-wrap: wrap;
-	gap: calc(var(--default-grid-baseline, 4px) * 2);
-	margin-top: var(--default-grid-baseline, 4px);
-	color: var(--color-text-maxcontrast);
-	font-size: 0.9em;
 }
 
 /* --- the report: six blocks of files ------------------------------------- */
