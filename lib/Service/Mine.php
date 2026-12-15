@@ -81,7 +81,7 @@ class Mine
 	{
 		$prefix = UserScope::prefixFor($uid);
 		if ($prefix === '') {
-			return ['rows' => [], 'total' => 0, 'counts' => ['all' => 0, 'needs_fix' => 0, 'redo' => 0], 'cap' => $this->attention->cap()];
+			return ['rows' => [], 'total' => 0, 'counts' => ['all' => 0, 'needs_fix' => 0, 'redo' => 0, 'damaged' => 0, 'failed' => 0, 'empty' => 0, 'decide' => 0], 'cap' => $this->attention->cap()];
 		}
 
 		$limit = max(1, $limit);
@@ -92,7 +92,16 @@ class Mine
 		$span = min($limit + $offset, self::MAX_ROWS);
 
 		$jobRows = [];
-		$jobResult = $this->attention->list($span, 0, null, RetryPolicy::VERDICT_ACTIONABLE, $prefix, $search);
+		// The tabs slice the job side by verdict: damaged = the permanent
+		// answers, failed = the ones a retry can help. Each is its own query
+		// over the same indexed columns, so a tab's rows and its total are
+		// one answer — the same rule the actionable list already follows.
+		$verdict = match ($bucket) {
+			'damaged' => RetryPolicy::VERDICT_NEEDS_FIX,
+			'failed' => RetryPolicy::VERDICT_WAIT,
+			default => RetryPolicy::VERDICT_ACTIONABLE,
+		};
+		$jobResult = $this->attention->list($span, 0, null, $verdict, $prefix, $search);
 		$jobFileIds = [];
 		foreach ($jobResult['rows'] as $row) {
 			// Actionable, not needs_fix: the list must contain the rows a retry
@@ -103,9 +112,11 @@ class Mine
 
 		// A zero-byte file never enters the queue, so it has no job row to
 		// carry it onto this list. The file fact is the row; Delete works on
-		// the file id, and Retry has nothing to retry.
+		// the file id, and Retry has nothing to retry. Its total is needed
+		// for the Empty tab even when the page itself is another bucket.
 		$emptyTotal = 0;
-		if ($this->diskFiles !== null && $bucket !== 'redo') {
+		$wantEmptyRows = !in_array($bucket, ['redo', 'decide', 'damaged', 'failed'], true);
+		if ($this->diskFiles !== null && $wantEmptyRows) {
 			$empty = $this->diskFiles->emptyRows($uid, $span, 0, $search);
 			$emptyTotal = (int) $empty['total'];
 			foreach ($empty['rows'] as $row) {
@@ -133,6 +144,28 @@ class Mine
 			$redoRows[] = $this->row($row, $origin, $origin !== 'stash');
 		}
 
+		// The four tab totals are world counts from their own queries; the
+		// actionable job total excludes the zero-byte disk rows, so the Empty
+		// tab's number is the disk count, not a subtraction. When the page's
+		// own bucket was just queried, its answer is reused — the twin verdict
+		// still needs its count.
+		if ($bucket === 'damaged') {
+			$damagedTotal = (int) $jobResult['total'];
+			$failedTotal = $this->attention->list(0, 0, null, RetryPolicy::VERDICT_WAIT, $prefix, $search)['total'];
+		} elseif ($bucket === 'failed') {
+			$damagedTotal = $this->attention->list(0, 0, null, RetryPolicy::VERDICT_NEEDS_FIX, $prefix, $search)['total'];
+			$failedTotal = (int) $jobResult['total'];
+		} else {
+			$damagedTotal = $this->attention->list(0, 0, null, RetryPolicy::VERDICT_NEEDS_FIX, $prefix, $search)['total'];
+			$failedTotal = $this->attention->list(0, 0, null, RetryPolicy::VERDICT_WAIT, $prefix, $search)['total'];
+		}
+		$world = [
+			'damaged' => $damagedTotal,
+			'failed' => $failedTotal,
+			'empty' => $emptyTotal,
+			'decide' => (int) $redoResult['total'],
+		];
+
 		// The ownership predicate lives in the two queries (each side owns its
 		// WHERE); no post-filter here — a row the count counted but the list
 		// dropped is exactly the two-doors disease this replaces.
@@ -144,6 +177,7 @@ class Mine
 			$bucket,
 			$offset,
 			$limit,
+			$world,
 		);
 
 		return $page + ['cap' => $this->attention->cap()];
@@ -158,14 +192,30 @@ class Mine
 	 * total (finished_at, id, origin), so a row cannot fall between two pages
 	 * or appear on both.
 	 *
+	 * `$world` carries the four tab totals the caller counted over the whole
+	 * worklist (the sides' queries already slice by verdict, so a tab's
+	 * total is its own query's answer, never a span count). When a tab is
+	 * the active bucket, its total IS the heading — a tab that claims
+	 * "30 files" over a list of 12 rows is the old lie again.
+	 *
 	 * @param list<array<string, mixed>> $jobRows the needs_fix side, already ordered
 	 * @param list<array<string, mixed>> $redoRows the redo side, already ordered
-	 * @return array{rows: list<array<string, mixed>>, total: int, counts: array{all: int, needs_fix: int, redo: int}}
+	 * @param array{damaged?: int, failed?: int, empty?: int, decide?: int} $world
+	 * @return array{rows: list<array<string, mixed>>, total: int, counts: array{all: int, needs_fix: int, redo: int, damaged?: int, failed?: int, empty?: int, decide?: int}}
 	 */
-	public static function page(array $jobRows, int $jobTotal, array $redoRows, int $redoTotal, ?string $bucket, int $offset, int $limit): array
+	public static function page(array $jobRows, int $jobTotal, array $redoRows, int $redoTotal, ?string $bucket, int $offset, int $limit, array $world = []): array
 	{
-		$wantJob = $bucket !== 'redo';
-		$wantRedo = $bucket !== 'needs_fix';
+		// The two legacy buckets split the sides; the four tabs each name
+		// ONE slice, so a tab never mixes the sides it did not ask for.
+		$wantJob = !in_array($bucket, ['redo', 'decide'], true);
+		$wantRedo = !in_array($bucket, ['needs_fix', 'damaged', 'failed', 'empty'], true);
+		$worldTotal = match ($bucket) {
+			'damaged' => (int) ($world['damaged'] ?? 0),
+			'failed' => (int) ($world['failed'] ?? 0),
+			'empty' => (int) ($world['empty'] ?? 0),
+			'decide' => (int) ($world['decide'] ?? 0),
+			default => null,
+		};
 
 		$rows = [];
 		if ($wantJob) {
@@ -188,12 +238,14 @@ class Mine
 
 		return [
 			'rows' => array_slice($rows, $offset, $limit),
-			'total' => ($wantJob ? $jobTotal : 0) + ($wantRedo ? $redoTotal : 0),
-			'counts' => [
+			// A tab's heading is its own world total — the sides' totals can
+			// only answer for the buckets they actually count.
+			'total' => $worldTotal ?? (($wantJob ? $jobTotal : 0) + ($wantRedo ? $redoTotal : 0)),
+			'counts' => array_merge([
 				'all' => $jobTotal + $redoTotal,
 				'needs_fix' => $jobTotal,
 				'redo' => $redoTotal,
-			],
+			], $world),
 		];
 	}
 

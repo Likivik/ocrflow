@@ -124,4 +124,49 @@ class MineListTest extends TestCase
 		$this->assertGreaterThan(0, count($matches), 'the fixture must match something');
 		$this->assertSame($page['total'], count($matches), 'rows and totals are one answer');
 	}
+
+	public function testTheFourBucketsCountTheWorld(): void
+	{
+		// The four tabs name slices of the same world: 12 permanent, 30
+		// retryable, 5 zero-byte, 20 to decide = 67... but the heading's
+		// "all" stays the worklist's own total (120 + 180), because a job
+		// side total already includes the zero-byte rows in the old map.
+		$world = ['damaged' => 12, 'failed' => 30, 'empty' => 5, 'decide' => 20];
+		$page = Mine::page(
+			$this->side(120, 'job', 1, 100000),
+			120,
+			$this->side(180, 'ledger', 1, 99000),
+			180,
+			'damaged',
+			0,
+			50,
+			$world,
+		);
+
+		$this->assertSame(12, $page['total'], 'the damaged tab counts damaged files');
+		$this->assertSame([
+			'all' => 300, 'needs_fix' => 120, 'redo' => 180,
+			'damaged' => 12, 'failed' => 30, 'empty' => 5, 'decide' => 20,
+		], $page['counts'], 'every tab shows its world count');
+	}
+
+	public function testFailedAndEmptyAndDecideTotalsFollowTheirTabs(): void
+	{
+		$world = ['damaged' => 12, 'failed' => 30, 'empty' => 5, 'decide' => 180];
+		$job = $this->side(120, 'job', 1, 100000);
+		$redo = $this->side(180, 'ledger', 1, 99000);
+
+		$failed = Mine::page($job, 120, $redo, 180, 'failed', 0, 50, $world);
+		$this->assertSame(30, $failed['total']);
+
+		$empty = Mine::page($job, 120, $redo, 180, 'empty', 0, 50, $world);
+		$this->assertSame(5, $empty['total']);
+
+		// Decide is the redo side: its total is the redo total, and the page
+		// holds redo rows only — the first 50 of the 180 the world has.
+		$decide = Mine::page($job, 120, $redo, 180, 'decide', 0, 50, $world);
+		$this->assertSame(180, $decide['total']);
+		$this->assertCount(50, $decide['rows']);
+		$this->assertSame('ledger', $decide['rows'][0]['origin']);
+	}
 }

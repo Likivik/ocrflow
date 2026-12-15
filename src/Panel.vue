@@ -13,22 +13,44 @@
 			</NcNoteCard>
 		</div>
 
-				<!-- Collapsed by default: the worklist can be hundreds of rows, and a
-		     person opening their settings is usually here for the queue
-		     numbers, not to scroll past every file. The count is the server's
-		     own total, not the length of the page we happen to hold. -->
-		<h3 class="ocrflow-panel__heading">
+				<NcDialog
+			v-if="deleteTarget"
+			:name="t('Move to trash?')"
+			:message="deleteMessage"
+			:buttons="deleteButtons"
+			@closing="deleteTarget = null" />
+
+		<section class="ocrflow-panel__summary" aria-label="Library summary">
+			<!-- The two doors: the cards are the panel's spine, and each
+			     door opens its own expansion beneath the row. -->
 			<button
 				type="button"
-				class="ocrflow-panel__heading--toggle"
+				class="ocrflow-panel__summary-card ocrflow-panel__summary-card--error ocrflow-panel__summary-card--toggle"
 				aria-controls="ocrflow-panel-attention"
 				:aria-expanded="attentionOpen ? 'true' : 'false'"
 				@click="attentionOpen = !attentionOpen">
-				<span class="ocrflow-panel__heading-text">{{ t('Your files that need attention') }}</span>
-				<span v-if="mineLoaded" class="ocrflow-panel__heading-count">{{ mineTotal }}</span>
+				<span class="ocrflow-panel__summary-count">{{ summary.attention }}</span>
+				<span class="ocrflow-panel__summary-label">{{ t('Needs attention') }}</span>
 				<span class="ocrflow-panel__chevron" :class="{ 'is-open': attentionOpen }" aria-hidden="true" />
 			</button>
-		</h3>
+			<div class="ocrflow-panel__summary-card">
+				<span class="ocrflow-panel__summary-count">{{ summary.not_processed }}</span>
+				<span class="ocrflow-panel__summary-label">{{ t('Not processed yet') }}</span>
+			</div>
+		<!-- The Processed card is a door now: the detailed view's groupings
+			     live under it, scoped to the successful set by the server. -->
+			<button
+				type="button"
+				class="ocrflow-panel__summary-card ocrflow-panel__summary-card--toggle"
+				aria-controls="ocrflow-panel-processed"
+				:aria-expanded="processedOpen ? 'true' : 'false'"
+				@click="toggleProcessed">
+				<span class="ocrflow-panel__summary-count">{{ summary.processed }}</span>
+				<span class="ocrflow-panel__summary-label">{{ t('Processed') }}</span>
+				<span class="ocrflow-panel__chevron" :class="{ 'is-open': processedOpen }" aria-hidden="true" />
+			</button>
+		</section>
+
 		<!-- A failed load is not something to hide behind a collapsed section. -->
 		<NcNoteCard v-if="mineLoadError" type="error">
 			{{ t('Could not read your files: {reason}', { reason: mineLoadError }) }}
@@ -59,28 +81,6 @@
 						class="ocrflow-panel__search"
 						:label="t('Search by path')"
 						placeholder="Scans/2026" />
-				</div>
-
-				<!-- The groupings the detailed view used to own, one card at a
-				     time. A group bar here is a filter: tap it and the list
-				     below keeps only that group's files. The Reader facet is
-				     absent on purpose — a failed row never recorded a reader,
-				     so its bars could not filter anything. -->
-				<div class="ocrflow-panel__groupby">
-					<label class="ocrflow-panel__group">
-						<span>{{ t('Group by') }}</span>
-						<select v-model="attentionGroupBy">
-							<option v-for="option in attentionFacets" :key="option.id" :value="option.id">
-								{{ option.label }}
-							</option>
-						</select>
-					</label>
-					<GroupBars
-						:rows="attentionGroupRows"
-						clickable
-						:active-id="attentionGroup"
-						hide-empty
-						@select="attentionGroup = $event" />
 				</div>
 
 				<div class="ocrflow-panel__list-head">
@@ -152,35 +152,6 @@
 			</template>
 		</div>
 
-		<NcDialog
-			v-if="deleteTarget"
-			:name="t('Move to trash?')"
-			:message="deleteMessage"
-			:buttons="deleteButtons"
-			@closing="deleteTarget = null" />
-
-		<section class="ocrflow-panel__summary" aria-label="Library summary">
-			<div class="ocrflow-panel__summary-card ocrflow-panel__summary-card--error">
-				<span class="ocrflow-panel__summary-count">{{ summary.attention }}</span>
-				<span class="ocrflow-panel__summary-label">{{ t('Needs attention') }}</span>
-			</div>
-			<div class="ocrflow-panel__summary-card">
-				<span class="ocrflow-panel__summary-count">{{ summary.not_processed }}</span>
-				<span class="ocrflow-panel__summary-label">{{ t('Not processed yet') }}</span>
-			</div>
-			<!-- The Processed card is a door now: the detailed view's groupings
-			     live under it, scoped to the successful set by the server. -->
-			<button
-				type="button"
-				class="ocrflow-panel__summary-card ocrflow-panel__summary-card--toggle"
-				aria-controls="ocrflow-panel-processed"
-				:aria-expanded="processedOpen ? 'true' : 'false'"
-				@click="toggleProcessed">
-				<span class="ocrflow-panel__summary-count">{{ summary.processed }}</span>
-				<span class="ocrflow-panel__summary-label">{{ t('Processed') }}</span>
-				<span class="ocrflow-panel__chevron" :class="{ 'is-open': processedOpen }" aria-hidden="true" />
-			</button>
-		</section>
 
 		<div v-if="processedOpen" id="ocrflow-panel-processed" class="ocrflow-panel__processed">
 			<p v-if="processedLoading" class="ocrflow-panel__empty">
@@ -190,14 +161,18 @@
 				{{ t('Nothing has been processed yet.') }}
 			</p>
 			<template v-else>
-				<label class="ocrflow-panel__group">
-					<span>{{ t('Group by') }}</span>
-					<select v-model="processedGroupBy">
-						<option v-for="option in groupOptions" :key="option.id" :value="option.id">
-							{{ option.label }}
-						</option>
-					</select>
-				</label>
+								<!-- The facets as tabs, the worklist's chips in a quieter
+				     key: one control learned once, on both cards. -->
+				<div class="ocrflow-panel__chips" role="group" :aria-label="t('Group by')">
+					<NcButton
+						v-for="option in groupOptions"
+						:key="option.id"
+						:pressed="processedGroupBy === option.id"
+						variant="tertiary"
+						@click="processedGroupBy = option.id">
+						{{ option.label }}
+					</NcButton>
+				</div>
 				<!-- Counts, not rows: this panel is the truth about the files,
 				     and browsing the files themselves is the Files app's job. -->
 				<GroupBars :rows="processedGroupRows" hide-empty />
@@ -283,7 +258,7 @@
 </template>
 
 <script>
-import { groupOfRow, mergePages, nextOffset, pageQuery, rowKey } from './lib/worklist.js'
+import { mergePages, nextOffset, pageQuery, rowKey } from './lib/worklist.js'
 import axios from '@nextcloud/axios'
 import { t as translate } from '@nextcloud/l10n'
 import FileRows from './components/FileRows.vue'
@@ -326,8 +301,6 @@ export default {
 			processedOpen: false,
 			processedLoading: false,
 			processedGroupBy: 'outcome',
-			attentionGroupBy: 'outcome',
-			attentionGroup: null,
 			folder: '',
 			busy: false,
 			error: '',
@@ -392,15 +365,6 @@ export default {
 				{ id: 'engine', label: this.t('Reader') },
 			]
 		},
-		attentionFacets() {
-			// A failed row never recorded a reader, so Reader bars could not
-			// filter the rows beneath them — the facet would be a lie.
-			return this.groupOptions.filter((option) => option.id !== 'engine')
-		},
-		attentionGroupRows() {
-			const rows = this.scopedViews.attention?.[this.attentionGroupBy] ?? []
-			return rows.filter((row) => (Number(row.count) || 0) > 0)
-		},
 		processedGroupRows() {
 			const rows = this.scopedViews.processed?.[this.processedGroupBy] ?? []
 			return rows.filter((row) => (Number(row.count) || 0) > 0)
@@ -422,16 +386,9 @@ export default {
 			return this.activeFilter !== 'all' || this.pathQuery.trim() !== ''
 		},
 		visibleRows() {
-			// The chips and the search narrow what the server sends; the group
-			// bars narrow what is shown of it. When a group is active, rows the
-			// facet cannot place (an unknown reader, say) stay hidden — a
-			// filter that shows unfiltered rows is not a filter.
-			if (this.attentionGroup === null) {
-				return this.mineRows
-			}
-			return this.mineRows.filter(
-				(row) => groupOfRow(row, this.attentionGroupBy) === this.attentionGroup,
-			)
+			// Already narrowed by the server: the chips and the search are the
+			// query, what is loaded is what matches.
+			return this.mineRows
 		},
 		selectedRows() {
 			return this.mineRows.filter((row) => this.selected.includes(this.rowKey(row)))
@@ -534,18 +491,6 @@ export default {
 		},
 		activeFilter() {
 			this.loadMine()
-		},
-		// A group id belongs to the facet it was picked in: switching facets
-		// must not keep filtering by an id the new facet has never heard of.
-		attentionGroupBy() {
-			this.attentionGroup = null
-			this.loadScopedViews('attention')
-		},
-		attentionOpen(open) {
-			if (open) {
-				this.attentionGroup = null
-				this.loadScopedViews('attention')
-			}
 		},
 		processedGroupBy() {
 			this.loadScopedViews('processed')
@@ -1277,8 +1222,10 @@ export default {
 	background: var(--color-background-hover);
 }
 
+/* Dark yellow, not red: attention is a warning about files, not a
+   failure of the app, and the app's own warning tone says exactly that. */
 .ocrflow-panel__summary-card--error{
-	background: var(--color-error-hover, var(--color-background-hover));
+	background: var(--color-warning-hover, #6b5900);
 }
 
 .ocrflow-panel__summary-count{
@@ -1310,20 +1257,6 @@ export default {
 
 .ocrflow-panel__processed{
 	margin-top: calc(var(--default-grid-baseline, 4px) * 3);
-}
-
-.ocrflow-panel__groupby{
-	display: flex;
-	flex-direction: column;
-	gap: calc(var(--default-grid-baseline, 4px) * 2);
-	margin: calc(var(--default-grid-baseline, 4px) * 2) 0;
-}
-
-.ocrflow-panel__group{
-	display: flex;
-	align-items: center;
-	gap: var(--default-grid-baseline, 4px);
-	color: var(--color-text-maxcontrast);
 }
 
 /* --- the report: six blocks of files ------------------------------------- */
