@@ -204,62 +204,39 @@
 			</template>
 		</div>
 
-		<h3 class="ocrflow-panel__heading">
-			{{ t('Queue') }}
-		</h3>
-		<p v-if="queueNote" class="ocrflow-panel__hint">{{ queueNote }}</p>
-		<!-- The simple view: eight blocks, each with the rows that add up to it.
-	     Everything comes from the server as-is — the panel never decides what
-	     a number means. -->
-		<section
-			v-for="block in visibleBlocks"
-			:key="block.id"
-			:class="['ocrflow-panel__block', block.id === 'error' ? 'ocrflow-panel__block--error' : '']">
-			<h4
-				class="ocrflow-panel__block-heading"
-				:title="block.id === 'produced' ? t('PDFs built from images by OcrFlow. Each was read by OCR afterwards; the latest job is a skip because the file did not change.') : undefined">
-				{{ t(block.label) }}
-				<span class="ocrflow-panel__count">{{ block.count }}</span>
-			</h4>
-			<BlockRows :rows="block.rows" />
-			<!-- The one block a person can act on in bulk. Everything else is
-			     either already done or needs a single file's attention. -->
-			<template v-if="block.id === 'not_processed'">
-				<p v-if="block.count === 0" class="ocrflow-panel__hint">
-					{{ t('Nothing left to process.') }}
-				</p>
-				<form v-else class="ocrflow-panel__process" @submit.prevent="processAll">
-					<NcTextField
-						v-model="batchSize"
-						class="ocrflow-panel__batch"
-						type="number"
-						:label="t('Files to process')"
-						:min="1"
-						:max="processFieldMax"
-						:disabled="processing"
-						@update:model-value="rememberBatchSize" />
-					<NcButton
-						type="primary"
-						:disabled="processDisabled"
-						:title="processReason"
-						@click="processAll">
-						{{ processing ? t('Queueing…') : processLabel }}
-					</NcButton>
-				</form>
-				<p v-if="block.count > 0" class="ocrflow-panel__hint">
-					{{ processEstimate }}
-				</p>
-				<p v-if="processMessage" class="ocrflow-panel__hint">
-					{{ processMessage }}
-				</p>
-			</template>
-		</section>
-
-		<p v-if="!blocks.length" class="ocrflow-panel__empty">
-			{{ t('Nothing has been queued yet.') }}
+		<!-- The cards are the whole truth; the blocks they replaced are gone.
+		     What a person can still act on lives with its card: processing
+		     under "Not processed yet", everything else under its expansion. -->
+		<template v-if="Number(summary.not_processed) > 0 || queueTotal > 0">
+			<form class="ocrflow-panel__process" @submit.prevent="processAll">
+				<NcTextField
+					v-model="batchSize"
+					class="ocrflow-panel__batch"
+					type="number"
+					:label="t('Files to process')"
+					:min="1"
+					:max="processFieldMax"
+					:disabled="processing"
+					@update:model-value="rememberBatchSize" />
+				<NcButton
+					type="primary"
+					:disabled="processDisabled"
+					:title="processReason"
+					@click="processAll">
+					{{ processing ? t('Queueing…') : processLabel }}
+				</NcButton>
+			</form>
+			<p v-if="processEstimate" class="ocrflow-panel__hint">
+				{{ processEstimate }}
+			</p>
+		</template>
+		<p v-else class="ocrflow-panel__hint">
+			{{ t('Nothing left to process.') }}
 		</p>
-
-		<p v-if="blocks.length" class="ocrflow-panel__hint">
+		<p v-if="processMessage" class="ocrflow-panel__hint">
+			{{ processMessage }}
+		</p>
+		<p class="ocrflow-panel__hint">
 			{{ t('Live files only. Trash and deleted files are excluded.') }}
 		</p>
 
@@ -306,10 +283,9 @@
 </template>
 
 <script>
-import { groupOfRow, mergePages, nextOffset, pageQuery, queueNote, rowKey } from './lib/worklist.js'
+import { groupOfRow, mergePages, nextOffset, pageQuery, rowKey } from './lib/worklist.js'
 import axios from '@nextcloud/axios'
 import { t as translate } from '@nextcloud/l10n'
-import BlockRows from './components/BlockRows.vue'
 import FileRows from './components/FileRows.vue'
 import GroupBars from './components/GroupBars.vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
@@ -335,7 +311,7 @@ const BUCKETS = [
 
 export default {
 	name: 'OcrFlowPanel',
-	components: { BlockRows, FileRows, GroupBars, NcButton, NcCheckboxRadioSwitch, NcDialog, NcNoteCard, NcTextField },
+	components: { FileRows, GroupBars, NcButton, NcCheckboxRadioSwitch, NcDialog, NcNoteCard, NcTextField },
 	data() {
 		return {
 			pollTimer: null,
@@ -407,9 +383,6 @@ export default {
 		}
 	},
 	computed: {
-		visibleBlocks() {
-			return this.blocks
-		},
 		groupOptions() {
 			return [
 				{ id: 'outcome', label: this.t('Outcome') },
@@ -434,9 +407,6 @@ export default {
 		},
 		queueTotal() {
 			return (Number(this.counts?.queued) || 0) + (Number(this.counts?.claimed) || 0)
-		},
-		queueNote() {
-			return queueNote(this.queueTotal, Number(this.summary?.attention) || 0, this.t.bind(this))
 		},
 		// Whatever the queue reports, rendered as-is: hardcoding the status list
 		// here would silently drop a new state ("claimed" was added that way).
@@ -1364,28 +1334,6 @@ export default {
 	color: var(--color-text-maxcontrast);
 }
 
-.ocrflow-panel__block{
-	margin-top: calc(var(--default-grid-baseline, 4px) * 4);
-}
-
-/* The heading is a row, not a paragraph: label left, total right, on the same
-   baseline as the rows underneath it. */
-.ocrflow-panel__block-heading{
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: calc(var(--default-grid-baseline, 4px) * 3);
-	margin: 0;
-	font-size: 0.95em;
-	font-weight: 600;
-}
-
-.ocrflow-panel__count{
-	flex: 0 0 auto;
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
-}
-
 .ocrflow-panel__counts li.is-below-bar .ocrflow-panel__status,
 .ocrflow-panel__counts li.is-below-bar .ocrflow-panel__count{
 	color: var(--color-warning-text, var(--color-text-maxcontrast));
@@ -1408,10 +1356,6 @@ export default {
 	margin: calc(var(--default-grid-baseline, 4px) * 1) 0 0;
 	color: var(--color-text-maxcontrast);
 	font-size: 0.9em;
-}
-
-.ocrflow-panel__block--error .ocrflow-panel__count{
-	color: var(--color-error-text, var(--color-error));
 }
 
 </style>
