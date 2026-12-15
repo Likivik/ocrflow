@@ -67,8 +67,14 @@ class StatusViewsTest extends TestCase
         ];
     }
 
-    private function viewsFor(array $report): array
+    private function viewsFor(array $report, string $scope = 'all', ?IRequest $request = null): array
     {
+        if ($request === null) {
+            $request = $this->createMock(IRequest::class);
+            $request->method('getParam')->willReturnCallback(
+                static fn (string $key, mixed $default = null): mixed => $key === 'scope' ? $scope : $default,
+            );
+        }
         $panel = $this->createMock(PanelReport::class);
         $panel->method('forUser')->willReturn($report);
         $panel->method('pageStatsFor')->willReturn(['avg_pages' => null, 'samples' => 0, 'per_minute' => null]);
@@ -87,7 +93,7 @@ class StatusViewsTest extends TestCase
 
         $controller = new StatusController(
             'ocrflow',
-            $this->createMock(IRequest::class),
+            $request,
             $this->createMock(JobStore::class),
             $this->createMock(EnqueueService::class),
             $this->createMock(IJobList::class),
@@ -203,5 +209,80 @@ class StatusViewsTest extends TestCase
         $this->assertSame(6, $this->sumWhere($views['source'], 'not_processed'));
         $this->assertSame(6, $this->sumWhere($views['folder'], 'not_processed'));
         $this->assertSame(6, $this->sumWhere($views['engine'], 'not_processed'));
+    }
+
+    public function testProcessedScopeExcludesErrorsAndWaiting(): void
+    {
+        // The Processed card answers "what did the app finish with": only the
+        // five successful states, none of the problems, none of the waiting.
+        $views = $this->viewsFor($this->report(), 'processed');
+
+        $outcomeIds = array_column($views['outcome'], 'id');
+        $this->assertNotContains('error', $outcomeIds);
+        $this->assertNotContains('not_processed', $outcomeIds);
+        $this->assertNotContains('queue', $outcomeIds);
+        // This fixture: read 2 + produced 1 + born_digital 1 + image 1 = 5.
+        $this->assertSame(5, $this->sumTop($views['outcome']));
+
+        $sourceIds = array_column($views['source'], 'id');
+        $this->assertNotContains('unknown', $sourceIds);
+        $this->assertNotContains('not_processed', $sourceIds);
+
+        $this->assertNotContains(
+            'not_processed',
+            array_column($views['folder'], 'id'),
+            'waiting files never appear in the processed scope',
+        );
+        $this->assertNotContains(
+            'waiting',
+            array_column($views['engine'], 'id'),
+            'waiting files never appear in the processed scope',
+        );
+    }
+
+    public function testAttentionScopeHasOnlyProblemsAndWaiting(): void
+    {
+        $views = $this->viewsFor($this->report(), 'attention');
+
+        $outcomeIds = array_column($views['outcome'], 'id');
+        foreach ($outcomeIds as $id) {
+            $this->assertContains($id, ['not_processed', 'queue', 'error']);
+        }
+        // never 4 + queue 2 + error 1 = 7.
+        $this->assertSame(7, $this->sumTop($views['outcome']));
+    }
+
+    public function testScopesPartitionTheLiveTotal(): void
+    {
+        $total = 12;
+        $processed = $this->sumTop($this->viewsFor($this->report(), 'processed')['outcome']);
+        $attention = $this->sumTop($this->viewsFor($this->report(), 'attention')['outcome']);
+
+        $this->assertSame($total, $processed + $attention);
+    }
+
+    public function testControllerReadsTheScopeFromTheRequest(): void
+    {
+        $request = $this->createMock(IRequest::class);
+        $request->method('getParam')->willReturnCallback(
+            static fn (string $key, mixed $default = null): mixed => $key === 'scope' ? 'processed' : $default,
+        );
+
+        $views = $this->viewsFor($this->report(), request: $request);
+
+        $this->assertNotContains('error', array_column($views['outcome'], 'id'));
+    }
+
+    public function testAnUnknownScopeFallsBackToAll(): void
+    {
+        $request = $this->createMock(IRequest::class);
+        $request->method('getParam')->willReturnCallback(
+            static fn (string $key, mixed $default = null): mixed => $key === 'scope' ? 'bogus' : $default,
+        );
+
+        $views = $this->viewsFor($this->report(), request: $request);
+
+        // The 'all' view still carries the waiting row in every grouping.
+        $this->assertSame(6, $this->sumWhere($views['source'], 'not_processed'));
     }
 }

@@ -13,22 +13,47 @@
 			</NcNoteCard>
 		</div>
 
-				<!-- Collapsed by default: the worklist can be hundreds of rows, and a
-		     person opening their settings is usually here for the queue
-		     numbers, not to scroll past every file. The count is the server's
-		     own total, not the length of the page we happen to hold. -->
-		<h3 class="ocrflow-panel__heading">
+				<NcDialog
+			v-if="deleteTarget"
+			:name="t('Move to trash?')"
+			:message="deleteMessage"
+			:buttons="deleteButtons"
+			@closing="deleteTarget = null" />
+
+		<section class="ocrflow-panel__summary" aria-label="Library summary">
+			<!-- The two doors: the cards are the panel's spine, and each
+			     door opens its own expansion beneath the row. -->
 			<button
 				type="button"
-				class="ocrflow-panel__heading--toggle"
+								:class="summary.attention > 0
+					? 'ocrflow-panel__summary-card--warning'
+					: 'ocrflow-panel__summary-card--clear'"
+				class="ocrflow-panel__summary-card ocrflow-panel__summary-card--toggle"
 				aria-controls="ocrflow-panel-attention"
 				:aria-expanded="attentionOpen ? 'true' : 'false'"
 				@click="attentionOpen = !attentionOpen">
-				<span class="ocrflow-panel__heading-text">{{ t('Your files that need attention') }}</span>
-				<span v-if="mineLoaded" class="ocrflow-panel__heading-count">{{ mineTotal }}</span>
+				<span class="ocrflow-panel__summary-count">{{ summary.attention }}</span>
+				<span class="ocrflow-panel__summary-label">{{ t('Needs attention') }}</span>
 				<span class="ocrflow-panel__chevron" :class="{ 'is-open': attentionOpen }" aria-hidden="true" />
 			</button>
-		</h3>
+			<div class="ocrflow-panel__summary-card">
+				<span class="ocrflow-panel__summary-count">{{ summary.not_processed }}</span>
+				<span class="ocrflow-panel__summary-label">{{ t('Not processed yet') }}</span>
+			</div>
+		<!-- The Processed card is a door now: the detailed view's groupings
+			     live under it, scoped to the successful set by the server. -->
+			<button
+				type="button"
+				class="ocrflow-panel__summary-card ocrflow-panel__summary-card--toggle"
+				aria-controls="ocrflow-panel-processed"
+				:aria-expanded="processedOpen ? 'true' : 'false'"
+				@click="toggleProcessed">
+				<span class="ocrflow-panel__summary-count">{{ summary.processed }}</span>
+				<span class="ocrflow-panel__summary-label">{{ t('Processed') }}</span>
+				<span class="ocrflow-panel__chevron" :class="{ 'is-open': processedOpen }" aria-hidden="true" />
+			</button>
+		</section>
+
 		<!-- A failed load is not something to hide behind a collapsed section. -->
 		<NcNoteCard v-if="mineLoadError" type="error">
 			{{ t('Could not read your files: {reason}', { reason: mineLoadError }) }}
@@ -130,115 +155,66 @@
 			</template>
 		</div>
 
-		<NcDialog
-			v-if="deleteTarget"
-			:name="t('Move to trash?')"
-			:message="deleteMessage"
-			:buttons="deleteButtons"
-			@closing="deleteTarget = null" />
 
-		<section class="ocrflow-panel__summary" aria-label="Library summary">
-			<div class="ocrflow-panel__summary-card ocrflow-panel__summary-card--error">
-				<span class="ocrflow-panel__summary-count">{{ summary.attention }}</span>
-				<span class="ocrflow-panel__summary-label">{{ t('Needs attention') }}</span>
-			</div>
-			<div class="ocrflow-panel__summary-card">
-				<span class="ocrflow-panel__summary-count">{{ summary.not_processed }}</span>
-				<span class="ocrflow-panel__summary-label">{{ t('Not processed yet') }}</span>
-			</div>
-			<div class="ocrflow-panel__summary-card">
-				<span class="ocrflow-panel__summary-count">{{ summary.processed }}</span>
-				<span class="ocrflow-panel__summary-label">{{ t('Processed') }}</span>
-			</div>
-		</section>
-
-		<h3 class="ocrflow-panel__heading">
-			{{ t('Queue') }}
-		</h3>
-		<p v-if="queueNote" class="ocrflow-panel__hint">{{ queueNote }}</p>
-		<div class="ocrflow-panel__view-controls">
-			<NcButton variant="tertiary" @click="detailOpen = !detailOpen">
-				{{ detailOpen ? t('Simple view') : t('Detailed view') }}
-			</NcButton>
-			<label v-if="detailOpen" class="ocrflow-panel__group">
-				<span>{{ t('Group by') }}</span>
-				<select v-model="groupBy">
-					<option v-for="option in groupOptions" :key="option.id" :value="option.id">
-						{{ option.label }}
-					</option>
-				</select>
-			</label>
-		</div>
-
-		<div v-if="detailOpen" class="ocrflow-panel__detail">
-			<div v-for="row in detailRows" :key="row.id" class="ocrflow-panel__detail-row">
-				<div class="ocrflow-panel__detail-head">
-					<span>{{ t(row.label) }}</span>
-					<span class="ocrflow-panel__count">{{ row.count }}</span>
-				</div>
-				<div v-if="row.children && row.children.length" class="ocrflow-panel__detail-children">
-					<span v-for="(child, index) in row.children" :key="index">
-						{{ t(child.label) }} {{ child.count }}
-					</span>
-				</div>
-			</div>
-			<p v-if="!detailRows.length" class="ocrflow-panel__empty">
-				{{ t('Nothing has been queued yet.') }}
+		<div v-if="processedOpen" id="ocrflow-panel-processed" class="ocrflow-panel__processed">
+			<p v-if="processedLoading" class="ocrflow-panel__empty">
+				{{ t('Reading your files…') }}
 			</p>
+			<p v-else-if="!processedGroupRows.length" class="ocrflow-panel__empty">
+				{{ t('Nothing has been processed yet.') }}
+			</p>
+			<template v-else>
+								<!-- The facets as tabs, the worklist's chips in a quieter
+				     key: one control learned once, on both cards. -->
+				<div class="ocrflow-panel__chips" role="group" :aria-label="t('Group by')">
+					<NcButton
+						v-for="option in groupOptions"
+						:key="option.id"
+						:pressed="processedGroupBy === option.id"
+						variant="tertiary"
+						@click="processedGroupBy = option.id">
+						{{ option.label }}
+					</NcButton>
+				</div>
+				<!-- Counts, not rows: this panel is the truth about the files,
+				     and browsing the files themselves is the Files app's job. -->
+				<GroupBars :rows="processedGroupRows" hide-empty />
+			</template>
 		</div>
 
-		<!-- The simple view: eight blocks, each with the rows that add up to it.
-		     Everything comes from the server as-is — the panel never decides what
-		     a number means. -->
-		<section
-			v-for="block in visibleBlocks"
-			:key="block.id"
-			:class="['ocrflow-panel__block', block.id === 'error' ? 'ocrflow-panel__block--error' : '']">
-			<h4
-				class="ocrflow-panel__block-heading"
-				:title="block.id === 'produced' ? t('PDFs built from images by OcrFlow. Each was read by OCR afterwards; the latest job is a skip because the file did not change.') : undefined">
-				{{ t(block.label) }}
-				<span class="ocrflow-panel__count">{{ block.count }}</span>
-			</h4>
-			<BlockRows :rows="block.rows" />
-			<!-- The one block a person can act on in bulk. Everything else is
-			     either already done or needs a single file's attention. -->
-			<template v-if="block.id === 'not_processed'">
-				<p v-if="block.count === 0" class="ocrflow-panel__hint">
-					{{ t('Nothing left to process.') }}
-				</p>
-				<form v-else class="ocrflow-panel__process" @submit.prevent="processAll">
-					<NcTextField
-						v-model="batchSize"
-						class="ocrflow-panel__batch"
-						type="number"
-						:label="t('Files to process')"
-						:min="1"
-						:max="processFieldMax"
-						:disabled="processing"
-						@update:model-value="rememberBatchSize" />
-					<NcButton
-						type="primary"
-						:disabled="processDisabled"
-						:title="processReason"
-						@click="processAll">
-						{{ processing ? t('Queueing…') : processLabel }}
-					</NcButton>
-				</form>
-				<p v-if="block.count > 0" class="ocrflow-panel__hint">
-					{{ processEstimate }}
-				</p>
-				<p v-if="processMessage" class="ocrflow-panel__hint">
-					{{ processMessage }}
-				</p>
-			</template>
-		</section>
-
-		<p v-if="!blocks.length" class="ocrflow-panel__empty">
-			{{ t('Nothing has been queued yet.') }}
+		<!-- The cards are the whole truth; the blocks they replaced are gone.
+		     What a person can still act on lives with its card: processing
+		     under "Not processed yet", everything else under its expansion. -->
+		<template v-if="Number(summary.not_processed) > 0 || queueTotal > 0">
+			<form class="ocrflow-panel__process" @submit.prevent="processAll">
+				<NcTextField
+					v-model="batchSize"
+					class="ocrflow-panel__batch"
+					type="number"
+					:label="t('Files to process')"
+					:min="1"
+					:max="processFieldMax"
+					:disabled="processing"
+					@update:model-value="rememberBatchSize" />
+				<NcButton
+					type="primary"
+					:disabled="processDisabled"
+					:title="processReason"
+					@click="processAll">
+					{{ processing ? t('Queueing…') : processLabel }}
+				</NcButton>
+			</form>
+			<p v-if="processEstimate" class="ocrflow-panel__hint">
+				{{ processEstimate }}
+			</p>
+		</template>
+		<p v-else class="ocrflow-panel__hint">
+			{{ t('Nothing left to process.') }}
 		</p>
-
-		<p v-if="blocks.length" class="ocrflow-panel__hint">
+		<p v-if="processMessage" class="ocrflow-panel__hint">
+			{{ processMessage }}
+		</p>
+		<p class="ocrflow-panel__hint">
 			{{ t('Live files only. Trash and deleted files are excluded.') }}
 		</p>
 
@@ -285,11 +261,11 @@
 </template>
 
 <script>
-import { mergePages, nextOffset, pageQuery, queueNote } from './lib/worklist.js'
+import { mergePages, nextOffset, pageQuery, rowKey } from './lib/worklist.js'
 import axios from '@nextcloud/axios'
 import { t as translate } from '@nextcloud/l10n'
-import BlockRows from './components/BlockRows.vue'
 import FileRows from './components/FileRows.vue'
+import GroupBars from './components/GroupBars.vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
@@ -313,7 +289,7 @@ const BUCKETS = [
 
 export default {
 	name: 'OcrFlowPanel',
-	components: { BlockRows, FileRows, NcButton, NcCheckboxRadioSwitch, NcDialog, NcNoteCard, NcTextField },
+	components: { FileRows, GroupBars, NcButton, NcCheckboxRadioSwitch, NcDialog, NcNoteCard, NcTextField },
 	data() {
 		return {
 			pollTimer: null,
@@ -321,8 +297,13 @@ export default {
 			blocks: [],
 			summary: { attention: 0, not_processed: 0, processed: 0 },
 			views: { outcome: [], how: [], source: [], folder: [], engine: [] },
-			detailOpen: false,
-			groupBy: 'outcome',
+			// Scoped groupings, fetched when a card first opens: the Processed
+			// card must not show error rows, the attention card must not show
+			// successes — the server owns that split, the panel only renders it.
+			scopedViews: {},
+			processedOpen: false,
+			processedLoading: false,
+			processedGroupBy: 'outcome',
 			folder: '',
 			busy: false,
 			error: '',
@@ -378,18 +359,6 @@ export default {
 		}
 	},
 	computed: {
-		detailRows() {
-			return this.views[this.groupBy] ?? []
-		},
-		visibleBlocks() {
-			return this.detailOpen ? [] : this.blocks
-		},
-		queueTotal() {
-			return (Number(this.counts?.queued) || 0) + (Number(this.counts?.claimed) || 0)
-		},
-		queueNote() {
-			return queueNote(this.queueTotal, Number(this.summary?.attention) || 0, this.t.bind(this))
-		},
 		groupOptions() {
 			return [
 				{ id: 'outcome', label: this.t('Outcome') },
@@ -398,6 +367,13 @@ export default {
 				{ id: 'folder', label: this.t('Folder') },
 				{ id: 'engine', label: this.t('Reader') },
 			]
+		},
+		processedGroupRows() {
+			const rows = this.scopedViews.processed?.[this.processedGroupBy] ?? []
+			return rows.filter((row) => (Number(row.count) || 0) > 0)
+		},
+		queueTotal() {
+			return (Number(this.counts?.queued) || 0) + (Number(this.counts?.claimed) || 0)
 		},
 		// Whatever the queue reports, rendered as-is: hardcoding the status list
 		// here would silently drop a new state ("claimed" was added that way).
@@ -413,9 +389,8 @@ export default {
 			return this.activeFilter !== 'all' || this.pathQuery.trim() !== ''
 		},
 		visibleRows() {
-			// Already filtered and ordered by the server: what is loaded is
-			// what matches. Client-side filtering here would let the chips and
-			// the heading disagree again.
+			// Already narrowed by the server: the chips and the search are the
+			// query, what is loaded is what matches.
 			return this.mineRows
 		},
 		selectedRows() {
@@ -519,6 +494,14 @@ export default {
 		},
 		activeFilter() {
 			this.loadMine()
+		},
+		processedGroupBy() {
+			this.loadScopedViews('processed')
+		},
+		processedOpen(open) {
+			if (open) {
+				this.loadScopedViews('processed')
+			}
 		},
 	},
 	mounted() {
@@ -933,6 +916,36 @@ export default {
 				await this.loadMine({ quiet: true })
 			}
 		},
+		async toggleProcessed() {
+			this.processedOpen = !this.processedOpen
+			if (this.processedOpen) {
+				await this.loadScopedViews('processed')
+			}
+		},
+		// One scope, cached: the groupings a card shows come from the server
+		// with the scope applied, so the card can never drift into showing
+		// another card's files. Cached per scope — reopening a card replays
+		// what it read, and the poll refreshes the numbers it owns.
+		async loadScopedViews(scope) {
+			if (this.scopedViews[scope]) {
+				return
+			}
+			if (scope === 'processed') {
+				this.processedLoading = true
+			}
+			try {
+				const { data } = await axios.get(`${BASE}/status?scope=${scope}`, { headers: { 'OCS-APIRequest': 'true' } })
+				this.scopedViews = { ...this.scopedViews, [scope]: data?.ocs?.data?.views ?? {} }
+			} catch (e) {
+				// A failed grouping read leaves the expansion saying so, not
+				// showing numbers it invented.
+				this.scopedViews = { ...this.scopedViews, [scope]: {} }
+			} finally {
+				if (scope === 'processed') {
+					this.processedLoading = false
+				}
+			}
+		},
 		async refresh() {
 			this.busy = true
 			this.error = ''
@@ -1077,7 +1090,7 @@ export default {
 }
 
 .ocrflow-panel__attention{
-	margin-top: calc(var(--default-grid-baseline, 4px) * 2);
+	margin-top: calc(var(--default-grid-baseline, 4px) * 3);
 }
 
 /* The rows scroll, the controls above them do not: tabs and "select all shown"
@@ -1212,8 +1225,27 @@ export default {
 	background: var(--color-background-hover);
 }
 
-.ocrflow-panel__summary-card--error{
-	background: var(--color-error-hover, var(--color-background-hover));
+/* Attention is a warning about files, not a failure of the app. The
+   card carries its meaning in the fill, so the fill must never argue
+   with its own text: dark ink on the amber, light on the green. The
+   toggle rule's `color: inherit` outranks a single class, so the ink
+   is restated at the toggle's own specificity. */
+.ocrflow-panel__summary-card--warning,
+.ocrflow-panel__summary-card--warning.ocrflow-panel__summary-card--toggle{
+	background: var(--color-warning, #a88200);
+	color: #000;
+}
+
+.ocrflow-panel__summary-card--clear,
+.ocrflow-panel__summary-card--clear.ocrflow-panel__summary-card--toggle{
+	background: var(--color-success, #2d7b41);
+	color: #fff;
+}
+
+.ocrflow-panel__summary-card--warning .ocrflow-panel__summary-label,
+.ocrflow-panel__summary-card--clear .ocrflow-panel__summary-label{
+	color: inherit;
+	opacity: 0.75;
 }
 
 .ocrflow-panel__summary-count{
@@ -1226,47 +1258,38 @@ export default {
 	color: var(--color-text-maxcontrast);
 }
 
-.ocrflow-panel__view-controls{
-	display: flex;
-	align-items: center;
-	gap: calc(var(--default-grid-baseline, 4px) * 3);
-	flex-wrap: wrap;
+.ocrflow-panel__summary-card--toggle{
+	text-align: left;
+	border: 0;
+	font: inherit;
+	color: inherit;
+	cursor: pointer;
+}
+
+.ocrflow-panel__summary-card--toggle:hover{
+	background: var(--color-background-dark, var(--color-background-hover));
+}
+
+/* The toned cards keep their tone on hover — a tint one step darker,
+   never the generic hover wash that would erase the state. */
+.ocrflow-panel__summary-card--warning.ocrflow-panel__summary-card--toggle:hover,
+.ocrflow-panel__summary-card--warning.ocrflow-panel__summary-card--toggle:focus-visible{
+	background: var(--color-warning-hover, #6b5900);
+}
+
+.ocrflow-panel__summary-card--clear.ocrflow-panel__summary-card--toggle:hover,
+.ocrflow-panel__summary-card--clear.ocrflow-panel__summary-card--toggle:focus-visible{
+	background: var(--color-success-hover, #1f5f33);
+}
+
+.ocrflow-panel__summary-card--toggle .ocrflow-panel__chevron{
+	margin-top: auto;
+	align-self: flex-end;
+}
+
+.ocrflow-panel__processed{
+	margin-top: calc(var(--default-grid-baseline, 4px) * 3);
 	margin-bottom: calc(var(--default-grid-baseline, 4px) * 3);
-}
-
-.ocrflow-panel__group{
-	display: flex;
-	align-items: center;
-	gap: var(--default-grid-baseline, 4px);
-	color: var(--color-text-maxcontrast);
-}
-
-.ocrflow-panel__detail{
-	display: flex;
-	flex-direction: column;
-	gap: calc(var(--default-grid-baseline, 4px) * 2);
-}
-
-.ocrflow-panel__detail-row{
-	padding: calc(var(--default-grid-baseline, 4px) * 3);
-	border-radius: var(--border-radius-large, 8px);
-	background: var(--color-background-hover);
-}
-
-.ocrflow-panel__detail-head{
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: calc(var(--default-grid-baseline, 4px) * 2);
-}
-
-.ocrflow-panel__detail-children{
-	display: flex;
-	flex-wrap: wrap;
-	gap: calc(var(--default-grid-baseline, 4px) * 2);
-	margin-top: var(--default-grid-baseline, 4px);
-	color: var(--color-text-maxcontrast);
-	font-size: 0.9em;
 }
 
 /* --- the report: six blocks of files ------------------------------------- */
@@ -1275,28 +1298,6 @@ export default {
 	margin: calc(var(--default-grid-baseline, 4px) * 2) 0 0;
 	font-size: 0.85em;
 	color: var(--color-text-maxcontrast);
-}
-
-.ocrflow-panel__block{
-	margin-top: calc(var(--default-grid-baseline, 4px) * 4);
-}
-
-/* The heading is a row, not a paragraph: label left, total right, on the same
-   baseline as the rows underneath it. */
-.ocrflow-panel__block-heading{
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: calc(var(--default-grid-baseline, 4px) * 3);
-	margin: 0;
-	font-size: 0.95em;
-	font-weight: 600;
-}
-
-.ocrflow-panel__count{
-	flex: 0 0 auto;
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
 }
 
 .ocrflow-panel__counts li.is-below-bar .ocrflow-panel__status,
@@ -1309,7 +1310,7 @@ export default {
 	display: flex;
 	align-items: flex-end;
 	gap: calc(var(--default-grid-baseline, 4px) * 2);
-	margin-top: calc(var(--default-grid-baseline, 4px) * 2);
+	margin-top: calc(var(--default-grid-baseline, 4px) * 4);
 }
 
 .ocrflow-panel__batch{
@@ -1321,10 +1322,6 @@ export default {
 	margin: calc(var(--default-grid-baseline, 4px) * 1) 0 0;
 	color: var(--color-text-maxcontrast);
 	font-size: 0.9em;
-}
-
-.ocrflow-panel__block--error .ocrflow-panel__count{
-	color: var(--color-error-text, var(--color-error));
 }
 
 </style>
