@@ -14,6 +14,8 @@ from __future__ import annotations
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from contextlib import suppress
+
 from .pdfio import write_in_place
 from .provenance import ProvenanceFacts, build_stamp_token
 
@@ -65,3 +67,49 @@ def write_stamp(pdf_path: Path, facts: ProvenanceFacts) -> None:
     doc.set_xml_metadata(build_xmp_packet(facts))
     write_in_place(doc, pdf_path, garbage=0)
     doc.close()
+
+
+def parse_xmp_stamp(stream_bytes: bytes | str) -> dict[str, str]:
+    """Extract our stamp properties from an XMP packet.
+
+    Returns ``{name: value}`` for every ``<prefix>:*`` attribute on the top
+    ``rdf:Description``; empty dict for unparseable or foreign packets —
+    never raises. The packet is attacker-controlled (it lives inside a PDF
+    anyone can upload), so the parser is hardened: defusedxml when
+    available, stdlib ElementTree with external entities disabled otherwise.
+    """
+    import logging
+    import xml.etree.ElementTree as ET
+
+    if isinstance(stream_bytes, bytes):
+        try:
+            text = stream_bytes.decode("utf-8", errors="replace")
+        except Exception:
+            return {}
+    else:
+        text = stream_bytes
+    if not text:
+        return {}
+    try:
+        try:
+            import defusedxml.ElementTree as _defused
+
+            root = _defused.fromstring(text)
+        except ImportError:
+            parser = ET.XMLParser()
+            with suppress(Exception):
+                parser.parser.SetParamEntityParsing(0)  # type: ignore[attr-defined]
+            root = ET.fromstring(text, parser=parser)
+    except ET.ParseError as exc:
+        logging.getLogger(__name__).debug("XMP parse failed: %s", exc)
+        return {}
+    out: dict[str, str] = {}
+    marker = f"{{{STAMP_XMP_NS}}}"
+    for desc in root.iter():
+        tag = desc.tag
+        if not (tag == "Description" or tag.endswith("}Description")):
+            continue
+        for k, v in desc.attrib.items():
+            if k.startswith(marker):
+                out[k[len(marker):]] = v
+    return out
