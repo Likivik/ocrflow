@@ -12,10 +12,9 @@ provenance):
     native/<producer>/<producer-version>                typed text, best effort
     foreign/<tool>/<tool-version>                       someone else's OCR
 
-Legacy: 1,489 files on the live instance carry the old ``nc-ocr-flow``
-keyword. The reader accepts it for one release and treats it as ours with an
-unknown version — which is below any bar by definition. The writer emits only
-the new form.
+Legacy (gone as of stamp 0.5): the old ``nc-ocr-flow`` keyword is no longer
+read — a legacy keyword alone is no stamp, and the file re-enters triage.
+The 0.4-series tokens are equally unreadable: same policy.
 
 Caveat, stated: a re-saved PDF with its metadata stripped is
 indistinguishable from typed text. This is a best-effort classification, not
@@ -77,7 +76,7 @@ class StampToken:
     engine: str
     engine_version: str
     stamp_version: str
-    #: True for the legacy ``nc-ocr-flow`` keyword: ours, version unknown.
+    #: Always False since 0.5 — kept so callers read one shape.
     legacy: bool = False
 
 

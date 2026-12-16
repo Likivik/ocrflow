@@ -1226,11 +1226,8 @@ def _already_stamped_by_us(path: Path) -> bool:
          regenerates, so it survives the round-trip and is the only
          field we can rely on for a programmatic check.
 
-      2. **Subject fallback** — the long human-readable OCR summary
-         also carries ``stamp_version=STAMP_VERSION``. If the XMP
-         stream was somehow stripped (e.g. a stripping tool the user
-         ran by hand) but Subject is intact, we still recognise the
-         stamp.
+      2. *(gone as of 0.5)* the old Subject fallback — the XMP packet is
+         the only stamp source; a stripped packet means un-stamped.
 
     The check is strict about version: any stamp older than
     :data:`STAMP_VERSION` (or absent) returns ``False``. The previous
@@ -1257,7 +1254,7 @@ def _already_stamped_by_us(path: Path) -> bool:
     The user's actual safety criterion for "safe to skip":
       (a) provenance — Creator/Producer contain no OCR-tool string
           (``OCRmyPDF``, ``pikepdf``, ``Tesseract``, …) AND no
-          ``nc-ocr-flow`` stamp;
+          current-version stamp;
       (b) deep inspection is clean — pdf-inspector's
           ``pdf_type == "text_based"`` AND no encoding issues
           AND no invisible-text-layer flags on any page raster; AND
