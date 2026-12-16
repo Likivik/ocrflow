@@ -42,3 +42,8 @@ questions, not tickets; may not be worth it.
 - Judging foreign layer quality has no mechanism today: confidence TSV runs
   only on our own pipeline output; no geometry/block-placement check exists.
 - Trilium is no longer used for repo notes — records live here.
+- Provenance stamp v0.5 (plan `.hermes/plans/2026-12-17_013234-provenance-stamp-v05.md`):
+  stamp and ledger now share one `ProvenanceFacts` object; the stamp's
+  durable XMP carries the ledger's field names; the legacy `nc-ocr-flow`
+  keyword, the old namespace, and the Subject free-text line are gone.
+  The external-acceptance stamp inherits this schema for free.
