@@ -187,6 +187,14 @@ def parse_stamp_token(keywords: str | list[str] | None) -> StampToken | None:
             continue
         rest = term[len(STAMP_TOKEN_PREFIX) :]
         parts = rest.split("/")
+        # v0.5: identity only — `ver/engine`; the engine version moved to
+        # the durable XMP packet, so a token without it is correct, not
+        # malformed. Older 4-field tokens are not ours to read any more.
+        if len(parts) == 2:
+            stamp_version, engine = (p.strip() for p in parts)
+            if not stamp_version or not engine:
+                continue
+            return StampToken(engine=engine, engine_version="", stamp_version=stamp_version)
         if len(parts) != 3:
             continue
         stamp_version, engine, engine_version = (p.strip() for p in parts)
@@ -198,9 +206,6 @@ def parse_stamp_token(keywords: str | list[str] | None) -> StampToken | None:
             stamp_version=stamp_version,
         )
 
-    # Legacy: the keyword alone means "ours", and nothing more specific.
-    if LEGACY_STAMP_KEYWORD in terms:
-        return StampToken(engine="", engine_version="", stamp_version="", legacy=True)
     return None
 
 
