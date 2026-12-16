@@ -81,9 +81,90 @@ class StampToken:
     legacy: bool = False
 
 
-def build_stamp_token(stamp_version: str, engine: str, engine_version: str) -> str:
-    """The keyword the writer emits. One form, forward only."""
-    return f"{STAMP_TOKEN_PREFIX}{stamp_version}/{engine}/{engine_version}"
+def build_stamp_token(facts: "ProvenanceFacts") -> str:
+    """The keyword the writer emits. Identity only: who + stamp format.
+
+    Every other provenance fact lives in the durable XMP packet, so the
+    token stays one line that can never drift out of shape.
+    """
+    return f"{STAMP_TOKEN_PREFIX}{facts.stamp_version}/{facts.engine}"
+
+
+#: Contract fields of the stamp, in XMP attribute order. The single
+#: definition both serializers consume — the drift this exists to prevent
+#: is a field added to one side and forgotten on the other.
+STAMP_FIELDS: tuple[str, ...] = (
+    "stamp", "engine", "engine_runtime_name", "engine_runtime_version",
+    "engine_api", "engine_model", "input_sha256", "ocr_at", "langs",
+    "tesseract_pages", "vlm_pages", "vlm_failed", "l2", "handwriting",
+)
+
+#: Per-page range lists longer than this many entries are truncated in the
+#: durable stamp: a 400-page document must not bloat every XMP packet.
+MAX_RANGE_CHARS = 600
+
+
+@dataclass(frozen=True)
+class ProvenanceFacts:
+    """The finish-time provenance of one OCR run.
+
+    One object, two consumers: the PDF stamp writer (XMP packet + identity
+    token) and the facts payload the worker sends the app for its ledger.
+    Field names mirror the ledger columns — ``engine_runtime_name``,
+    ``engine_api``, ``engine_model`` — because the 001019 migration split
+    the overloaded ``engine_version`` and the stamp never followed. This
+    object is what makes them unable to drift apart again.
+    """
+
+    stamp_version: str
+    engine: str
+    engine_runtime_name: str
+    engine_runtime_version: str
+    engine_api: str
+    engine_model: str
+    input_sha256: str
+    ocr_at: str
+    langs: str
+    tesseract_pages: str
+    vlm_pages: str
+    vlm_failed: str
+    l2: str
+    handwriting: str
+
+    def to_xmp_attrs(self) -> dict[str, str]:
+        """The attribute dict for the XMP packet, capped and complete.
+
+        ``None`` never appears: an absent fact is an empty string, so the
+        packet always carries the full field set and a reader needs no
+        defaults. Keys are exactly :data:`STAMP_FIELDS`.
+        """
+        return self._capped_fields()
+
+    def _capped_fields(self) -> dict[str, str]:
+        values = {
+            "stamp": self.stamp_version,
+            "engine": self.engine,
+            "engine_runtime_name": self.engine_runtime_name,
+            "engine_runtime_version": self.engine_runtime_version,
+            "engine_api": self.engine_api,
+            "engine_model": self.engine_model,
+            "input_sha256": self.input_sha256,
+            "ocr_at": self.ocr_at,
+            "langs": self.langs,
+            "tesseract_pages": self.tesseract_pages,
+            "vlm_pages": self.vlm_pages,
+            "vlm_failed": self.vlm_failed,
+            "l2": self.l2,
+            "handwriting": self.handwriting,
+        }
+        return {
+            key: (value if len(value) <= MAX_RANGE_CHARS else value[:MAX_RANGE_CHARS].rsplit(",", 1)[0] + ", truncated")
+            for key, value in values.items()
+        }
+
+    def to_payload(self) -> dict[str, str]:
+        """The facts payload the worker sends the app for its ledger."""
+        return self._capped_fields() | {"ocrflow_stamp_token": build_stamp_token(self)}
 
 
 def parse_stamp_token(keywords: str | list[str] | None) -> StampToken | None:
