@@ -81,6 +81,18 @@ def test_both_serializers_emit_the_same_field_set() -> None:
         assert f'ocrflow:{name}="{payload[name]}"' in packet, name
 
 
+def test_the_ledger_payload_carries_the_stamp_identity_facts() -> None:
+    # The app stores these verbatim on the ledger row (migration 001023:
+    # stamp_input_sha256, stamp_ocr_at). If the payload ever drops or
+    # reshapes one, the stamp and the db drift — this test is the tripwire.
+    payload = FACTS.to_payload()
+    assert payload["input_sha256"] == FACTS.input_sha256
+    assert payload["ocr_at"] == FACTS.ocr_at
+    read_back = _parse_xmp_stamp(build_xmp_packet(FACTS))
+    assert read_back["input_sha256"] == payload["input_sha256"]
+    assert read_back["ocr_at"] == payload["ocr_at"]
+
+
 def test_a_resave_that_keeps_xmp_still_reads_as_stamped(tmp_path) -> None:
     # WebDAV PUTs rewrite the standard metadata fields; the custom XMP
     # namespace must survive them. Simulate: read the packet, rewrite the

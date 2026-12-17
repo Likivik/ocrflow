@@ -498,6 +498,8 @@ def _transport_upload(
     engine_runtime_name: str | None = None,
     engine_runtime_version: str | None = None,
     engine_model: str | None = None,
+    input_sha256: str | None = None,
+    ocr_at: str | None = None,
     source_converted: bool = False,
 ) -> str:
     """Store the result. Returns the path it landed on (the API decides names).
@@ -522,6 +524,8 @@ def _transport_upload(
                 src,
                 claim=claim,
                 engine=engine,
+                input_sha256=input_sha256,
+                ocr_at=ocr_at,
                 **facts,
             )
             return nc_path
@@ -1140,7 +1144,7 @@ def _stamp_metadata(
     tess_pages: list[int],
     vlm_failed: list[int] | None = None,
     l2_pages: dict[int, dict] | None = None,
-) -> None:
+) -> ProvenanceFacts:
     """Write OCR provenance into the PDF via the v0.5 stamp.
 
     One durable home: the XMP packet under the ocrflow provenance
@@ -1193,6 +1197,7 @@ def _stamp_metadata(
         handwriting=_ranges(escalated),
     )
     write_stamp(pdf_path, facts)
+    return facts
 
 
 def _save_stamped_pdf(doc, pdf_path: Path) -> None:
@@ -1764,7 +1769,7 @@ def _process_file(
 
             # Stamp PDF metadata: engine, timestamp, pages per engine
             with StageTimer("compose"):
-                _stamp_metadata(
+                stamp_facts = _stamp_metadata(
                     Path(result.output_pdf),
                     engine=result.engine_used,
                     vlm_pages=result.vlm_pages,
@@ -1794,6 +1799,8 @@ def _process_file(
                     engine_runtime_name=facts["engine_runtime_name"],
                     engine_runtime_version=facts["engine_runtime_version"],
                     engine_model=facts["engine_model"],
+                    input_sha256=stamp_facts.input_sha256,
+                    ocr_at=stamp_facts.ocr_at,
                     # The app trashes the source image in this same request,
                     # right after the PDF lands and under its write-time
                     # guard — unless the operator asked to keep originals.
@@ -1913,7 +1920,7 @@ def _process_file(
 
             # Stamp PDF metadata: engine, timestamp, pages per engine
             with StageTimer("compose"):
-                _stamp_metadata(
+                stamp_facts = _stamp_metadata(
                     Path(result.output_pdf),
                     engine=result.engine_used,
                     vlm_pages=result.vlm_pages,
@@ -1941,6 +1948,8 @@ def _process_file(
                     engine_runtime_name=facts["engine_runtime_name"],
                     engine_runtime_version=facts["engine_runtime_version"],
                     engine_model=facts["engine_model"],
+                    input_sha256=stamp_facts.input_sha256,
+                    ocr_at=stamp_facts.ocr_at,
                 )
 
             return {

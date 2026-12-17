@@ -218,6 +218,8 @@ class SettlementService
 		?int $sourceFileId = null,
 		bool $produced = false,
 		?string $stampVersion = null,
+		?string $stampInputSha256 = null,
+		?string $stampOcrAt = null,
 	): void {
 		// A result file carries no request facts, but its source row does.
 		// Copy only what the source actually recorded; never invent a reader.
@@ -228,6 +230,8 @@ class SettlementService
 			$engineRuntimeName ??= $source['engine_runtime_name'] ?? null;
 			$engineRuntimeVersion ??= $source['engine_runtime_version'] ?? null;
 			$engineModel ??= $source['engine_model'] ?? null;
+			$stampInputSha256 ??= $source['stamp_input_sha256'] ?? null;
+			$stampOcrAt ??= $source['stamp_ocr_at'] ?? null;
 		}
 
 		// `settle: true` — these facts describe the bytes ON DISK now, and the
@@ -246,6 +250,8 @@ class SettlementService
 			$engineRuntimeVersion,
 			$engineModel,
 			$stampVersion,
+			stampInputSha256: $stampInputSha256,
+			stampOcrAt: $stampOcrAt,
 			settledSha256: $sha256,
 			// NOT under our lock's etag churn: this row describes a file the run
 			// created, and nothing locked it. The flag exists for sources whose
