@@ -386,6 +386,25 @@ def test_scan_all_no_skip_when_disabled(client, monkeypatch, workers):
 # --- metadata stamping -------------------------------------------------------
 
 
+def _facts(engine):
+    return ws.ProvenanceFacts(
+        stamp_version=ws.STAMP_VERSION,
+        engine=engine,
+        engine_runtime_name="rt",
+        engine_runtime_version="v1",
+        engine_api=engine + ":api",
+        engine_model="",
+        input_sha256="ab" * 32,
+        produced_at="2026-12-17T02:10:00+03:00",
+        langs="",
+        tesseract_pages="1",
+        vlm_pages="",
+        vlm_failed="",
+        l2="",
+        handwriting="",
+    )
+
+
 def test_stamp_metadata(tmp_path):
     fitz = pytest.importorskip("fitz")
     # Use the cached ``ws`` reference so the call lands on the same
@@ -407,24 +426,21 @@ def test_stamp_metadata(tmp_path):
     )
 
     meta = fitz.open(str(pdf)).metadata
-    assert meta["producer"].startswith("nc-ocr-flow")
-    assert "engine=auto" in meta["producer"]
-    # 0.4: Subject carries the stamp_version, input_sha256, source=current,
-    # langs=rus+eng, per-engine api/ver, and the page ranges.
-    subject = meta["subject"]
-    assert subject.startswith("OCR ")
-    assert f"stamp_version={ws.STAMP_VERSION}" in subject
-    assert "source=current" in subject
-    assert "langs=rus+eng" in subject
-    assert "input_sha256=" in subject
-    assert "auto:api=" in subject
-    assert "auto:ver=" in subject
-    assert "tesseract_pages=1-4" in subject
-    assert "vlm_pages=5-6,10" in subject
-    # 0.4 also writes a custom XMP property under our private namespace —
-    # see :func:`_stamp_metadata`. This is the field the durable
-    # ``_already_stamped_by_us`` check reads.
-    assert f"stamp_version={ws.STAMP_VERSION}" in meta["keywords"]
+    # 0.5: Keywords is the identity token only; the Subject free-text
+    # line is gone; every fact lives in the durable XMP packet.
+    keywords = (meta["keywords"] or "").split(", ")
+    assert f"ocrflow/{ws.STAMP_VERSION}/auto" in keywords
+    assert all(not k.startswith("nc-ocr-flow") for k in keywords)
+    assert not (meta["subject"] or "").strip()
+
+    with fitz.open(str(pdf)) as d:
+        xml_xref = d.xref_xml_metadata()
+        assert xml_xref, "no XMP stream after stamping"
+        props = ws._parse_xmp_stamp(d.xref_stream(xml_xref) or b"")
+    assert props.get("stamp") == ws.STAMP_VERSION
+    assert props.get("engine") == "auto"
+    assert props.get("tesseract_pages") == "1-4"
+    assert props.get("vlm_pages") == "5-6,10"
 
 
 def test_stamp_writes_durable_xmp_property(tmp_path):
@@ -520,7 +536,7 @@ def test_already_stamped_requires_current_version(tmp_path):
 
     # 4. Hand-write a current XMP stamp → True.
     with fitz.open(str(pdf)) as d:
-        d.set_xml_metadata(ws._build_stamp_xmp("google", "v1", "v1"))
+        d.set_xml_metadata(ws.build_xmp_packet(_facts("google")))
         d.saveIncr()
     assert ws._already_stamped_by_us(pdf) is True
 
@@ -532,11 +548,10 @@ def test_xmp_stamp_round_trip_parser_safe():
     Description blocks — only attributes under our private namespace
     count as a stamp.
     """
-    xml = ws._build_stamp_xmp("google", "v1", "v1")
+    xml = ws.build_xmp_packet(_facts("google"))
     props = ws._parse_xmp_stamp(xml)
     assert props.get("stamp") == ws.STAMP_VERSION
     assert props.get("engine") == "google"
-    assert props.get("engine_api") == "v1"
 
     # Garbage in → empty out, no exception.
     assert ws._parse_xmp_stamp("") == {}
@@ -650,7 +665,11 @@ def test_process_file_force_bypasses_skip(monkeypatch, tmp_path):
     # C3: the PDF overwrite path uses atomic-replace; mock it as a
     # no-op so the test does not try to PUT to a real WebDAV server.
     monkeypatch.setattr(ws, "_webdav_replace_atomic", lambda *a, **k: None)
-    monkeypatch.setattr(ws, "_stamp_metadata", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ws,
+        "_stamp_metadata",
+        lambda *a, **k: SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+    )
     with (
         patch.object(ws, "process_pdf", side_effect=fake_proc),
         patch.object(ws, "classify_pdf", side_effect=fake_classify),
@@ -704,7 +723,11 @@ def test_process_file_skips_born_digital(monkeypatch, tmp_path):
     # C3: the PDF overwrite path uses atomic-replace; mock it as a
     # no-op so the test does not try to PUT to a real WebDAV server.
     monkeypatch.setattr(ws, "_webdav_replace_atomic", lambda *a, **k: None)
-    monkeypatch.setattr(ws, "_stamp_metadata", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ws,
+        "_stamp_metadata",
+        lambda *a, **k: SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+    )
     with (
         patch.object(ws, "process_pdf", side_effect=fake_proc),
         patch.object(ws, "classify_pdf", side_effect=fake_classify),
@@ -752,7 +775,11 @@ def test_process_file_skip_reasons_distinguish_stamped_vs_born_digital(
         lambda nc, dest: __import__("shutil").copy2(pdf_stamped, dest),
     )
     monkeypatch.setattr(ws, "_webdav_upload", lambda *a, **k: None)
-    monkeypatch.setattr(ws, "_stamp_metadata", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ws,
+        "_stamp_metadata",
+        lambda *a, **k: SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+    )
     with (
         patch.object(ws, "process_pdf") as proc_mock,
         patch.object(ws, "classify_pdf", side_effect=fake_classify_stamped),
@@ -788,7 +815,11 @@ def test_process_file_skip_reasons_distinguish_stamped_vs_born_digital(
         lambda nc, dest: __import__("shutil").copy2(pdf_clean, dest),
     )
     monkeypatch.setattr(ws, "_webdav_upload", lambda *a, **k: None)
-    monkeypatch.setattr(ws, "_stamp_metadata", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ws,
+        "_stamp_metadata",
+        lambda *a, **k: SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+    )
     with (
         patch.object(ws, "process_pdf") as proc_mock,
         patch.object(ws, "classify_pdf", side_effect=fake_classify_clean),
@@ -894,7 +925,11 @@ def test_process_file_bad_layer_reocr(monkeypatch, tmp_path):
     # C3: the PDF overwrite path uses atomic-replace; mock it as a
     # no-op so the test does not try to PUT to a real WebDAV server.
     monkeypatch.setattr(ws, "_webdav_replace_atomic", lambda *a, **k: None)
-    monkeypatch.setattr(ws, "_stamp_metadata", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ws,
+        "_stamp_metadata",
+        lambda *a, **k: SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+    )
     with (
         patch.object(ws, "process_pdf", side_effect=fake_proc),
         patch.object(ws, "classify_pdf", side_effect=fake_classify),
@@ -945,7 +980,10 @@ def test_process_file_zero_block_does_not_stamp_or_upload(monkeypatch, tmp_path)
     monkeypatch.setattr(
         ws,
         "_stamp_metadata",
-        lambda *a, **k: calls["stamp"].append(a),
+        lambda *a, **k: (
+            calls["stamp"].append(a),
+            SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+        )[1],
     )
 
     def fake_proc_empty(pdf_path, engine=None):
@@ -1019,7 +1057,10 @@ def test_process_file_zero_block_image_branch_also_gates(monkeypatch, tmp_path):
     monkeypatch.setattr(
         ws,
         "_stamp_metadata",
-        lambda *a, **k: calls["stamp"].append(a),
+        lambda *a, **k: (
+            calls["stamp"].append(a),
+            SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+        )[1],
     )
 
     def fake_proc_empty(pdf_path, engine=None):
@@ -1102,7 +1143,10 @@ def test_process_file_tesseract_engine_bypasses_gate(monkeypatch, tmp_path):
     monkeypatch.setattr(
         ws,
         "_stamp_metadata",
-        lambda *a, **k: calls["stamp"].append(a),
+        lambda *a, **k: (
+            calls["stamp"].append(a),
+            SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+        )[1],
     )
 
     def fake_proc_tess(pdf_path, engine=None):
@@ -1180,7 +1224,10 @@ def test_process_file_tesseract_empty_text_layer_raises(monkeypatch, tmp_path):
     monkeypatch.setattr(
         ws,
         "_stamp_metadata",
-        lambda *a, **k: calls["stamp"].append(a),
+        lambda *a, **k: (
+            calls["stamp"].append(a),
+            SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+        )[1],
     )
 
     def fake_proc_tess(pdf_path, engine=None):
@@ -2346,7 +2393,11 @@ def test_c2_image_branch_never_deletes_the_source_image(monkeypatch, tmp_path):
         "delete",
         lambda *a, **k: delete_calls.append(a),
     )
-    monkeypatch.setattr(ws, "_stamp_metadata", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ws,
+        "_stamp_metadata",
+        lambda *a, **k: SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+    )
     monkeypatch.setattr(ws, "_webdav_stat", lambda *a, **k: (None, None))
 
     with (

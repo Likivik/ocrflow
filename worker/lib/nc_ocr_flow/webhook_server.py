@@ -38,7 +38,7 @@ from .ocr import process_pdf
 from .pdf_classify import classify_pdf
 from .pdfio import write_in_place
 from .provenance import LayerOrigin, ProvenanceFacts, ocr_layer_origin
-from .stamp import STAMP_XMP_NS, parse_xmp_stamp, write_stamp
+from .stamp import STAMP_XMP_NS, build_xmp_packet, parse_xmp_stamp, write_stamp
 from .queue_client import QueueClient
 from .scheduler import scheduler
 from .stage_events import StageTimer, verdict_code
