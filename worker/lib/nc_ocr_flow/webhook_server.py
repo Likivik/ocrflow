@@ -499,7 +499,7 @@ def _transport_upload(
     engine_runtime_version: str | None = None,
     engine_model: str | None = None,
     input_sha256: str | None = None,
-    ocr_at: str | None = None,
+    produced_at: str | None = None,
     source_converted: bool = False,
 ) -> str:
     """Store the result. Returns the path it landed on (the API decides names).
@@ -525,7 +525,7 @@ def _transport_upload(
                 claim=claim,
                 engine=engine,
                 input_sha256=input_sha256,
-                ocr_at=ocr_at,
+                produced_at=produced_at,
                 **facts,
             )
             return nc_path
@@ -1188,7 +1188,7 @@ def _stamp_metadata(
         engine_api=_nonel(provenance.get("engine_api")),
         engine_model=_nonel(provenance.get("engine_model")),
         input_sha256=input_sha,
-        ocr_at=datetime.datetime.now(datetime.UTC).astimezone().isoformat(timespec="seconds"),
+        produced_at=datetime.datetime.now(datetime.UTC).astimezone().isoformat(timespec="seconds"),
         langs="",
         tesseract_pages=_ranges(tess_pages),
         vlm_pages=_ranges(vlm_pages),
@@ -1800,7 +1800,7 @@ def _process_file(
                     engine_runtime_version=facts["engine_runtime_version"],
                     engine_model=facts["engine_model"],
                     input_sha256=stamp_facts.input_sha256,
-                    ocr_at=stamp_facts.ocr_at,
+                    produced_at=stamp_facts.produced_at,
                     # The app trashes the source image in this same request,
                     # right after the PDF lands and under its write-time
                     # guard — unless the operator asked to keep originals.
@@ -1949,7 +1949,7 @@ def _process_file(
                     engine_runtime_version=facts["engine_runtime_version"],
                     engine_model=facts["engine_model"],
                     input_sha256=stamp_facts.input_sha256,
-                    ocr_at=stamp_facts.ocr_at,
+                    produced_at=stamp_facts.produced_at,
                 )
 
             return {

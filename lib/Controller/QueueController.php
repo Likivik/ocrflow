@@ -274,7 +274,7 @@ class QueueController extends OCSController
 					isset($written['mtime']) ? (int) $written['mtime'] : null,
 					stampVersion: $this->nullableString('stamp_version'),
 					stampInputSha256: $this->nullableString('input_sha256'),
-					stampOcrAt: $this->nullableString('ocr_at'),
+					stampProducedAt: $this->nullableString('produced_at'),
 				);
 			} catch (\Throwable $e) {
 				$this->logger->warning('ocrflow: job ' . $id . ' wrote back but the ledger settle failed: ' . $e->getMessage());

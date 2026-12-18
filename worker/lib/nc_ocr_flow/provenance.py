@@ -94,7 +94,7 @@ def build_stamp_token(facts: "ProvenanceFacts") -> str:
 #: is a field added to one side and forgotten on the other.
 STAMP_FIELDS: tuple[str, ...] = (
     "stamp", "engine", "engine_runtime_name", "engine_runtime_version",
-    "engine_api", "engine_model", "input_sha256", "ocr_at", "langs",
+    "engine_api", "engine_model", "input_sha256", "produced_at", "langs",
     "tesseract_pages", "vlm_pages", "vlm_failed", "l2", "handwriting",
 )
 
@@ -122,7 +122,7 @@ class ProvenanceFacts:
     engine_api: str
     engine_model: str
     input_sha256: str
-    ocr_at: str
+    produced_at: str
     langs: str
     tesseract_pages: str
     vlm_pages: str
@@ -148,7 +148,7 @@ class ProvenanceFacts:
             "engine_api": self.engine_api,
             "engine_model": self.engine_model,
             "input_sha256": self.input_sha256,
-            "ocr_at": self.ocr_at,
+            "produced_at": self.produced_at,
             "langs": self.langs,
             "tesseract_pages": self.tesseract_pages,
             "vlm_pages": self.vlm_pages,

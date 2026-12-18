@@ -34,7 +34,7 @@ def test_new_token_round_trips() -> None:
     facts = ProvenanceFacts(
         stamp_version="0.5", engine="google",
         engine_runtime_name="cloud.vision_v1", engine_runtime_version="3.15.0",
-        engine_api="v1", engine_model="", input_sha256="", ocr_at="",
+        engine_api="v1", engine_model="", input_sha256="", produced_at="",
         langs="", tesseract_pages="", vlm_pages="", vlm_failed="", l2="", handwriting="",
     )
     token = build_stamp_token(facts)

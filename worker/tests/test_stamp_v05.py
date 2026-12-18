@@ -18,7 +18,7 @@ FACTS = ProvenanceFacts(
     engine_api="v1",
     engine_model="",
     input_sha256="ab" * 32,
-    ocr_at="2026-12-17T01:50:00+03:00",
+    produced_at="2026-12-17T01:50:00+03:00",
     langs="rus+eng",
     tesseract_pages="1-2",
     vlm_pages="",
@@ -64,7 +64,7 @@ def test_xmp_carries_every_fact_under_the_new_namespace(tmp_path) -> None:
         'ocrflow:engine_runtime_version="3.15.0"',
         'ocrflow:engine_api="v1"',
         'ocrflow:input_sha256="' + "ab" * 32 + '"',
-        'ocrflow:ocr_at="2026-12-17T01:50:00+03:00"',
+        'ocrflow:produced_at="2026-12-17T01:50:00+03:00"',
     ):
         assert fragment in xml, fragment
 

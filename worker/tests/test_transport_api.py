@@ -41,7 +41,7 @@ class _StubQueueClient:
         engine_runtime_version: str | None = None,
         engine_model: str | None = None,
         input_sha256: str | None = None,
-        ocr_at: str | None = None,
+        produced_at: str | None = None,
     ) -> dict:
         self.calls.append(
             (

@@ -55,7 +55,7 @@ def image_job(tmp_path, monkeypatch):
         "_stamp_metadata",
         lambda *a, **k: (
             calls.__setitem__("stamped", calls["stamped"] + 1),
-            SimpleNamespace(input_sha256="ab" * 32, ocr_at="2026-12-17T02:10:00+03:00"),
+            SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
         )[1],
     )
     monkeypatch.setattr(ws, "_webdav_upload", lambda p, src: calls["upload"].append(p))

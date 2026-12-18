@@ -143,14 +143,14 @@ class QueueControllerSettleTest extends TestCase
 		$this->controller([
 			'engine' => 'google',
 			'input_sha256' => str_repeat('ab', 32),
-			'ocr_at' => '2026-12-17T02:10:00+03:00',
+			'produced_at' => '2026-12-17T02:10:00+03:00',
 		], null, $settles)->putFile(7);
 
 		$this->assertCount(1, $settles);
 		$args = $settles[0];
 		// Positional map: …stampVersion[13], stampInputSha256[14], stampOcrAt[15].
 		$this->assertSame(str_repeat('ab', 32), $args[14], 'stamp input sha256 must land on the ledger');
-		$this->assertSame('2026-12-17T02:10:00+03:00', $args[15], 'stamp ocr_at must land on the ledger');
+		$this->assertSame('2026-12-17T02:10:00+03:00', $args[15], 'stamp produced_at must land on the ledger');
 	}
 
 	public function testPutFileFallsBackToTheJobEngineStampWhenTheWorkerIsOlder(): void

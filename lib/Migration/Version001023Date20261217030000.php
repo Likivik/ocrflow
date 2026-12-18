@@ -17,7 +17,7 @@ use OCP\Migration\SimpleMigrationStep;
  * the ledger and the stamp split, the stamp silently lagged). Stamp 0.5
  * carries two facts the ledger had no home for: which bytes went IN
  * (`stamp_input_sha256` — the settled hash describes the bytes OUT) and
- * when the OCR itself ran (`stamp_ocr_at` — `finished_at` is the app's
+ * when the OCR itself ran (`stamp_produced_at` — `finished_at` is the app's
  * settlement time, not the worker's moment). Both nullable: rows settled
  * before stamp 0.5 simply have no stamp facts.
  */
@@ -32,8 +32,8 @@ class Version001023Date20261217030000 extends SimpleMigrationStep {
 				'length' => 128,
 			]);
 		}
-		if (!$table->hasColumn('stamp_ocr_at')) {
-			$table->addColumn('stamp_ocr_at', 'string', [
+		if (!$table->hasColumn('stamp_produced_at')) {
+			$table->addColumn('stamp_produced_at', 'string', [
 				'notnull' => false,
 				'length' => 64,
 			]);

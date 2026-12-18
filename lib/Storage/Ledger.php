@@ -63,7 +63,7 @@ class Ledger
 	public function settledForVersion(int $fileId, ?string $etag): ?array
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'stamp_input_sha256', 'stamp_ocr_at')->from(self::FILES)
+		$qb->select('engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'stamp_input_sha256', 'stamp_produced_at')->from(self::FILES)
 			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->in('reason', $qb->createNamedParameter(
 				array_merge($this->retryPolicy->spellingsOf('skip_ocred_by_ocrflow'), ['skip_produced_by_ocrflow']),
@@ -648,7 +648,7 @@ class Ledger
 	public function provenanceFor(int $fileId): array
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'stamp_input_sha256', 'stamp_ocr_at')
+		$qb->select('engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'stamp_input_sha256', 'stamp_produced_at')
 			->from(self::FILES)
 			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
 			->setMaxResults(1);
@@ -667,7 +667,7 @@ class Ledger
 			'engine_runtime_version' => $fact('engine_runtime_version'),
 			'engine_model' => $fact('engine_model'),
 			'stamp_input_sha256' => $fact('stamp_input_sha256'),
-			'stamp_ocr_at' => $fact('stamp_ocr_at'),
+			'stamp_produced_at' => $fact('stamp_produced_at'),
 		];
 	}
 
@@ -689,7 +689,7 @@ class Ledger
 		?int $mtime = null,
 		bool $settle = false,
 		?string $stampInputSha256 = null,
-		?string $stampOcrAt = null,
+		?string $stampProducedAt = null,
 	): void {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('id', 'etag', 'reason', 'engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'stamp_version')->from(self::FILES)
@@ -752,7 +752,7 @@ class Ledger
 			'size' => $w->createNamedParameter($size, IQueryBuilder::PARAM_INT),
 			'etag' => $w->createNamedParameter($etag),
 			'stamp_input_sha256' => $w->createNamedParameter($stampInputSha256),
-			'stamp_ocr_at' => $w->createNamedParameter($stampOcrAt),
+			'stamp_produced_at' => $w->createNamedParameter($stampProducedAt),
 			'settled_sha256' => $w->createNamedParameter($settledSha256),
 			'settled_under_lock' => $settledUnderLock === null
 				? $w->createNamedParameter(null)
