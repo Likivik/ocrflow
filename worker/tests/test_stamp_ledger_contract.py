@@ -76,8 +76,15 @@ def test_the_identity_token_survives_and_names_the_engine(tmp_path) -> None:
 def test_both_serializers_emit_the_same_field_set() -> None:
     payload = FACTS.to_payload()
     packet = build_xmp_packet(FACTS)
-    for name in ("engine", "engine_runtime_name", "engine_runtime_version",
-                 "engine_api", "engine_model", "input_sha256", "produced_at"):
+    for name in (
+        "engine",
+        "engine_runtime_name",
+        "engine_runtime_version",
+        "engine_api",
+        "engine_model",
+        "input_sha256",
+        "produced_at",
+    ):
         assert f'ocrflow:{name}="{payload[name]}"' in packet, name
 
 

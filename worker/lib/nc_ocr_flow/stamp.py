@@ -35,8 +35,7 @@ def build_xmp_packet(facts: ProvenanceFacts) -> str:
     a minimal ``<rdf:Description>`` instead.
     """
     attrs = " ".join(
-        f'{XMP_PREFIX}:{name}="{escape(value)}"'
-        for name, value in facts.to_xmp_attrs().items()
+        f'{XMP_PREFIX}:{name}="{escape(value)}"' for name, value in facts.to_xmp_attrs().items()
     )
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -57,10 +56,12 @@ def write_stamp(pdf_path: Path, facts: ProvenanceFacts) -> None:
 
     doc = pymupdf.open(str(pdf_path))
     meta = dict(doc.metadata or {})
-    meta["keywords"] = ", ".join([
-        "ocr",
-        build_stamp_token(facts),
-    ])
+    meta["keywords"] = ", ".join(
+        [
+            "ocr",
+            build_stamp_token(facts),
+        ]
+    )
     meta["subject"] = ""
     doc.set_metadata(meta)
     doc.set_xml_metadata(build_xmp_packet(facts))
@@ -110,5 +111,5 @@ def parse_xmp_stamp(stream_bytes: bytes | str) -> dict[str, str]:
             continue
         for k, v in desc.attrib.items():
             if k.startswith(marker):
-                out[k[len(marker):]] = v
+                out[k[len(marker) :]] = v
     return out

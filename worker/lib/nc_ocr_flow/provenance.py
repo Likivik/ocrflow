@@ -93,9 +93,20 @@ def build_stamp_token(facts: ProvenanceFacts) -> str:
 #: definition both serializers consume — the drift this exists to prevent
 #: is a field added to one side and forgotten on the other.
 STAMP_FIELDS: tuple[str, ...] = (
-    "stamp", "engine", "engine_runtime_name", "engine_runtime_version",
-    "engine_api", "engine_model", "input_sha256", "produced_at", "langs",
-    "tesseract_pages", "vlm_pages", "vlm_failed", "l2", "handwriting",
+    "stamp",
+    "engine",
+    "engine_runtime_name",
+    "engine_runtime_version",
+    "engine_api",
+    "engine_model",
+    "input_sha256",
+    "produced_at",
+    "langs",
+    "tesseract_pages",
+    "vlm_pages",
+    "vlm_failed",
+    "l2",
+    "handwriting",
 )
 
 #: Per-page range lists longer than this many entries are truncated in the

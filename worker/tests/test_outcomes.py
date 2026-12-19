@@ -32,10 +32,20 @@ def test_new_token_round_trips() -> None:
     # v0.5: the token is identity only — who + stamp format. The engine
     # version lives in the durable XMP packet, not in the token.
     facts = ProvenanceFacts(
-        stamp_version="0.5", engine="google",
-        engine_runtime_name="cloud.vision_v1", engine_runtime_version="3.15.0",
-        engine_api="v1", engine_model="", input_sha256="", produced_at="",
-        langs="", tesseract_pages="", vlm_pages="", vlm_failed="", l2="", handwriting="",
+        stamp_version="0.5",
+        engine="google",
+        engine_runtime_name="cloud.vision_v1",
+        engine_runtime_version="3.15.0",
+        engine_api="v1",
+        engine_model="",
+        input_sha256="",
+        produced_at="",
+        langs="",
+        tesseract_pages="",
+        vlm_pages="",
+        vlm_failed="",
+        l2="",
+        handwriting="",
     )
     token = build_stamp_token(facts)
     assert token == "ocrflow/0.5/google"
