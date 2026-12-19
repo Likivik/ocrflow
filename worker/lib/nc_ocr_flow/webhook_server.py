@@ -20,7 +20,6 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping
-from contextlib import suppress
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -38,10 +37,10 @@ from .ocr import process_pdf
 from .pdf_classify import classify_pdf
 from .pdfio import write_in_place
 from .provenance import LayerOrigin, ProvenanceFacts, ocr_layer_origin
-from .stamp import STAMP_XMP_NS, build_xmp_packet, parse_xmp_stamp, write_stamp
 from .queue_client import QueueClient
 from .scheduler import scheduler
 from .stage_events import StageTimer, verdict_code
+from .stamp import parse_xmp_stamp, write_stamp
 
 log = logging.getLogger(__name__)
 
@@ -1173,10 +1172,11 @@ def _stamp_metadata(
     except OSError:
         input_sha = ""
 
-    escalated = sorted(p for p, v in (l2_pages or {}).items() if v.get("escalate"))
+    l2_map: dict[int, dict] = l2_pages or {}
+    escalated = sorted(p for p, v in l2_map.items() if v.get("escalate"))
     l2_parts = []
-    for p in sorted(l2_pages or {}):
-        v = l2_pages[p]
+    for p in sorted(l2_map):
+        v = l2_map[p]
         flag = ",esc" if v.get("escalate") else ""
         l2_parts.append(f"p{p + 1}:{v.get('label')}:{v.get('confidence')}{flag}")
 

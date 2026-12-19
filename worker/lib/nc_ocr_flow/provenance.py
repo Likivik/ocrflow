@@ -80,7 +80,7 @@ class StampToken:
     legacy: bool = False
 
 
-def build_stamp_token(facts: "ProvenanceFacts") -> str:
+def build_stamp_token(facts: ProvenanceFacts) -> str:
     """The keyword the writer emits. Identity only: who + stamp format.
 
     Every other provenance fact lives in the durable XMP packet, so the
@@ -157,7 +157,11 @@ class ProvenanceFacts:
             "handwriting": self.handwriting,
         }
         return {
-            key: (value if len(value) <= MAX_RANGE_CHARS else value[:MAX_RANGE_CHARS].rsplit(",", 1)[0] + ", truncated")
+            key: (
+                value
+                if len(value) <= MAX_RANGE_CHARS
+                else value[:MAX_RANGE_CHARS].rsplit(",", 1)[0] + ", truncated"
+            )
             for key, value in values.items()
         }
 

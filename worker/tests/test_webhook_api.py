@@ -17,6 +17,8 @@ from unittest.mock import patch
 import pytest
 import requests
 
+from nc_ocr_flow import stamp as stamp_mod
+
 # The store's location is owned by conftest `_own_state_dir` (one dir per test
 # module, moved explicitly via jobstore.repin). Nothing here may touch
 # NC_OCR_STATE_DIR: flipping the env under db_path()'s resolve-once cache is
@@ -386,6 +388,10 @@ def test_scan_all_no_skip_when_disabled(client, monkeypatch, workers):
 # --- metadata stamping -------------------------------------------------------
 
 
+def _stub_stamp_facts():
+    return SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00")
+
+
 def _facts(engine):
     return ws.ProvenanceFacts(
         stamp_version=ws.STAMP_VERSION,
@@ -536,7 +542,7 @@ def test_already_stamped_requires_current_version(tmp_path):
 
     # 4. Hand-write a current XMP stamp → True.
     with fitz.open(str(pdf)) as d:
-        d.set_xml_metadata(ws.build_xmp_packet(_facts("google")))
+        d.set_xml_metadata(stamp_mod.build_xmp_packet(_facts("google")))
         d.saveIncr()
     assert ws._already_stamped_by_us(pdf) is True
 
@@ -548,7 +554,7 @@ def test_xmp_stamp_round_trip_parser_safe():
     Description blocks — only attributes under our private namespace
     count as a stamp.
     """
-    xml = ws.build_xmp_packet(_facts("google"))
+    xml = stamp_mod.build_xmp_packet(_facts("google"))
     props = ws._parse_xmp_stamp(xml)
     assert props.get("stamp") == ws.STAMP_VERSION
     assert props.get("engine") == "google"
@@ -668,7 +674,7 @@ def test_process_file_force_bypasses_skip(monkeypatch, tmp_path):
     monkeypatch.setattr(
         ws,
         "_stamp_metadata",
-        lambda *a, **k: SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+        lambda *a, **k: _stub_stamp_facts(),
     )
     with (
         patch.object(ws, "process_pdf", side_effect=fake_proc),
@@ -726,7 +732,7 @@ def test_process_file_skips_born_digital(monkeypatch, tmp_path):
     monkeypatch.setattr(
         ws,
         "_stamp_metadata",
-        lambda *a, **k: SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+        lambda *a, **k: _stub_stamp_facts(),
     )
     with (
         patch.object(ws, "process_pdf", side_effect=fake_proc),
@@ -778,7 +784,7 @@ def test_process_file_skip_reasons_distinguish_stamped_vs_born_digital(
     monkeypatch.setattr(
         ws,
         "_stamp_metadata",
-        lambda *a, **k: SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+        lambda *a, **k: _stub_stamp_facts(),
     )
     with (
         patch.object(ws, "process_pdf") as proc_mock,
@@ -818,7 +824,7 @@ def test_process_file_skip_reasons_distinguish_stamped_vs_born_digital(
     monkeypatch.setattr(
         ws,
         "_stamp_metadata",
-        lambda *a, **k: SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+        lambda *a, **k: _stub_stamp_facts(),
     )
     with (
         patch.object(ws, "process_pdf") as proc_mock,
@@ -928,7 +934,7 @@ def test_process_file_bad_layer_reocr(monkeypatch, tmp_path):
     monkeypatch.setattr(
         ws,
         "_stamp_metadata",
-        lambda *a, **k: SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+        lambda *a, **k: _stub_stamp_facts(),
     )
     with (
         patch.object(ws, "process_pdf", side_effect=fake_proc),
@@ -2396,7 +2402,7 @@ def test_c2_image_branch_never_deletes_the_source_image(monkeypatch, tmp_path):
     monkeypatch.setattr(
         ws,
         "_stamp_metadata",
-        lambda *a, **k: SimpleNamespace(input_sha256="ab" * 32, produced_at="2026-12-17T02:10:00+03:00"),
+        lambda *a, **k: _stub_stamp_facts(),
     )
     monkeypatch.setattr(ws, "_webdav_stat", lambda *a, **k: (None, None))
 

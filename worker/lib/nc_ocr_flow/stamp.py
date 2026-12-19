@@ -11,10 +11,9 @@ one reader with them.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from pathlib import Path
 from xml.sax.saxutils import escape
-
-from contextlib import suppress
 
 from .pdfio import write_in_place
 from .provenance import ProvenanceFacts, build_stamp_token
