@@ -17,6 +17,7 @@ import pytest
 
 from nc_ocr_flow.provenance import (
     LEGACY_STAMP_KEYWORD,
+    ProvenanceFacts,
     build_stamp_token,
     classify_text_layer,
     engine_version_at_or_above,
@@ -28,25 +29,38 @@ from nc_ocr_flow.provenance import (
 
 
 def test_new_token_round_trips() -> None:
-    token = build_stamp_token("0.5", "google", "3.15.0")
-    assert token == "ocrflow/0.5/google/3.15.0"
-    parsed = parse_stamp_token(f"nc-ocr-flow, ocr, {token}")
+    # v0.5: the token is identity only — who + stamp format. The engine
+    # version lives in the durable XMP packet, not in the token.
+    facts = ProvenanceFacts(
+        stamp_version="0.5",
+        engine="google",
+        engine_runtime_name="cloud.vision_v1",
+        engine_runtime_version="3.15.0",
+        engine_api="v1",
+        engine_model="",
+        input_sha256="",
+        produced_at="",
+        langs="",
+        tesseract_pages="",
+        vlm_pages="",
+        vlm_failed="",
+        l2="",
+        handwriting="",
+    )
+    token = build_stamp_token(facts)
+    assert token == "ocrflow/0.5/google"
+    parsed = parse_stamp_token(f"ocr, {token}")
     assert parsed is not None
     assert parsed.engine == "google"
-    assert parsed.engine_version == "3.15.0"
+    assert parsed.engine_version == ""
     assert parsed.stamp_version == "0.5"
     assert not parsed.legacy
 
 
-def test_legacy_keyword_reads_as_ours_with_unknown_version() -> None:
-    # 1,489 files carry the old keyword. One release of read-compat: it means
-    # "ours", version unknown — which is below any bar by definition.
-    parsed = parse_stamp_token("nc-ocr-flow, ocr, stamp_version=0.4")
-    assert parsed is not None
-    assert parsed.legacy
-    assert parsed.engine == ""
-    assert parsed.engine_version == ""
-    assert parsed.stamp_version == ""
+def test_legacy_keyword_is_not_a_stamp_any_more() -> None:
+    # The 0.4 read-compat is gone with the alpha's no-compat rule: a legacy
+    # keyword alone is no stamp, and the file re-enters triage.
+    assert parse_stamp_token("nc-ocr-flow, ocr, stamp_version=0.4") is None
 
 
 @pytest.mark.parametrize(
@@ -65,8 +79,8 @@ def test_malformed_or_absent_tokens_parse_to_none(keywords: str | None) -> None:
     assert parse_stamp_token(keywords) is None
 
 
-def test_a_bare_legacy_term_among_others_is_still_found() -> None:
-    assert parse_stamp_token(["ocr", LEGACY_STAMP_KEYWORD]) is not None
+def test_a_bare_legacy_term_is_not_found() -> None:
+    assert parse_stamp_token(["ocr", LEGACY_STAMP_KEYWORD]) is None
 
 
 # -- the bar -----------------------------------------------------------------
@@ -234,7 +248,9 @@ def test_ours_below_the_bar_is_a_redo_candidate(ours_tesseract: Path) -> None:
 
 
 def test_ours_missing_version_is_a_redo_candidate(tmp_path: Path) -> None:
-    legacy = _pdf(tmp_path, "legacy.pdf", keywords="nc-ocr-flow, ocr")
+    # A 0.5 stamp carries no engine version in the token (it is in the XMP),
+    # so a token-only read is below any bar: unknown cannot be trusted done.
+    legacy = _pdf(tmp_path, "legacy.pdf", keywords="ocr, ocrflow/0.5/google")
     verdict = classify_text_layer(legacy, {"google": "3.15.0"})
     assert verdict["code"] == "skip_ocred_by_ocrflow"
     assert verdict["below_bar"] is True, "unknown version cannot be trusted as done"

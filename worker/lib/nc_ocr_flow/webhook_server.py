@@ -20,7 +20,6 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping
-from contextlib import suppress
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -37,10 +36,11 @@ from .config import env_flag, env_float, env_int, env_str
 from .ocr import process_pdf
 from .pdf_classify import classify_pdf
 from .pdfio import write_in_place
-from .provenance import LayerOrigin, build_stamp_token, ocr_layer_origin
+from .provenance import LayerOrigin, ProvenanceFacts, ocr_layer_origin
 from .queue_client import QueueClient
 from .scheduler import scheduler
 from .stage_events import StageTimer, verdict_code
+from .stamp import parse_xmp_stamp, write_stamp
 
 log = logging.getLogger(__name__)
 
@@ -206,12 +206,9 @@ FOREIGN_REWRITE_LIMIT = 3
 #: pipeline is *untrustworthy* and must be re-OCR'd. The skip check
 #: requires this version: older stamps mean "treat as un-stamped",
 #: which is the user-decided migration policy.
-STAMP_VERSION = "0.4"
-#: XMP namespace URI under which the durable stamp lives. Custom
-#: namespaces don't collide with anything Nextcloud / pikepdf
-#: regenerates, so the stamp survives a WebDAV PUT even when the
-#: producer line is rewritten.
-STAMP_XMP_NS = "http://likivik.com/nc-ocr-flow/1.0/"
+STAMP_VERSION = "0.5"
+#: The durable-stamp namespace lives in :mod:`nc_ocr_flow.stamp` (one
+#: definition; the writer and this reader import the same constant).
 
 # Loop prevention: which node IDs we processed recently. The claim lives
 # in SQLite (jobstore.claim_node) so it survives a restart.
@@ -500,6 +497,8 @@ def _transport_upload(
     engine_runtime_name: str | None = None,
     engine_runtime_version: str | None = None,
     engine_model: str | None = None,
+    input_sha256: str | None = None,
+    produced_at: str | None = None,
     source_converted: bool = False,
 ) -> str:
     """Store the result. Returns the path it landed on (the API decides names).
@@ -524,6 +523,8 @@ def _transport_upload(
                 src,
                 claim=claim,
                 engine=engine,
+                input_sha256=input_sha256,
+                produced_at=produced_at,
                 **facts,
             )
             return nc_path
@@ -1119,6 +1120,22 @@ def _free_pdf_nc_path(nc_path: str) -> str | None:
     return None
 
 
+def _ranges(pages: list[int]) -> str:
+    """1-indexed compact ranges: [0,1,4] -> "1-2,5"; empty -> ""."""
+    if not pages:
+        return ""
+    pages = sorted(p + 1 for p in pages)
+    out, start, prev = [], pages[0], pages[0]
+    for p in pages[1:]:
+        if p == prev + 1:
+            prev = p
+            continue
+        out.append(f"{start}-{prev}" if prev > start else f"{start}")
+        start = prev = p
+    out.append(f"{start}-{prev}" if prev > start else f"{start}")
+    return ",".join(out)
+
+
 def _stamp_metadata(
     pdf_path: Path,
     engine: str,
@@ -1126,78 +1143,26 @@ def _stamp_metadata(
     tess_pages: list[int],
     vlm_failed: list[int] | None = None,
     l2_pages: dict[int, dict] | None = None,
-) -> None:
-    """Write OCR provenance into the PDF (PyMuPDF).
+) -> ProvenanceFacts:
+    """Write OCR provenance into the PDF via the v0.5 stamp.
 
-    Two storage locations are written on purpose:
+    One durable home: the XMP packet under the ocrflow provenance
+    namespace, carrying every contract field of :class:`ProvenanceFacts`.
+    Keywords is the identity token only; the Subject free-text line is
+    gone (its facts are durable now, and its one reader moved with them).
 
-      1. **Custom XMP property** under
-         :data:`STAMP_XMP_NS` (``ncocr:stamp = STAMP_VERSION``). This
-         is the *durable* marker — the user observed Nextcloud's
-         storage layer rewriting ``Producer`` to ``pikepdf …`` on every
-         WebDAV PUT, which made the previous Producer-only stamp a
-         silent no-op in production. XMP under a custom namespace is
-         not one of the standard fields any tool regenerates, so it
-         survives the round-trip and remains a reliable "we stamped
-         this" signal for :func:`_already_stamped_by_us`.
-
-      2. **Document Info fields** — Subject / Keywords / Producer — for
-         human-readable provenance when an operator opens the file in
-         a PDF reader. ``Producer`` is best-effort (will likely be
-         rewritten by Nextcloud on the next PUT); ``Subject`` and
-         ``Keywords`` are durable enough on this host that we use
-         ``Subject`` as a secondary fallback in the stamp check.
-
-    Versioning
-    ----------
-    Every stamp carries ``stamp_version = STAMP_VERSION``. The skip
-    check requires the *current* version, so any older stamp (the
-    pre-fix ``0.3`` series produced by the silent-zero-text parser
-    bug) means "treat as un-stamped". That is the user-decided
-    migration policy — a one-time re-OCR of every previously-stamped
-    file, which is exactly what we want after the parser fix.
-
-    Subject / Keywords formats (carried over from 0.3):
-
-      Subject:  OCR <ts> stamp_version=<VER> input_sha256=<hex64>
-                source=current langs=rus+eng
-                <engine>:api=<api> <engine>:ver=<ver>
-                tesseract_pages=<ranges> vlm_pages=<ranges>
-                [vlm_failed=<ranges>] [l2=<p:l:c[,esc];...>]
-
-      Keywords: nc-ocr-flow, ocr, stamp_version=<VER>[, vlm-failed][, handwriting]
+    Versioning: the skip check requires the *current* stamp version, so a
+    ``0.4``-series stamp reads as un-stamped and the file re-enters the
+    pipeline — the alpha's stated no-compat migration.
     """
     import datetime
     import hashlib
 
-    import fitz  # PyMuPDF
+    provenance = _engine_provenance(engine)
 
-    doc = fitz.open(str(pdf_path))
-    meta = doc.metadata or {}
+    def _nonel(v) -> str:
+        return "" if v is None else str(v)
 
-    def _ranges(pages: list[int]) -> str:
-        if not pages:
-            return "-"
-        # 1-indexed compact ranges: [0,1,4] -> "1-2,5"
-        pages = sorted(p + 1 for p in pages)
-        out, start, prev = [], pages[0], pages[0]
-        for p in pages[1:]:
-            if p == prev + 1:
-                prev = p
-                continue
-            out.append(f"{start}-{prev}" if prev > start else f"{start}")
-            start = prev = p
-        out.append(f"{start}-{prev}" if prev > start else f"{start}")
-        return ",".join(out)
-
-    ts = datetime.datetime.now(datetime.UTC).astimezone().isoformat(timespec="seconds")
-
-    # Per-engine api/ver — degrade to "unknown" on failure (never raise)
-    engine_api, engine_ver = _engine_api_version(engine)
-
-    # sha256 of the PDF bytes actually OCR'd. Falls back to "-" if the
-    # file is missing or unreadable (shouldn't happen — we just wrote
-    # it — but defensive).
     try:
         h = hashlib.sha256()
         with open(pdf_path, "rb") as _f:
@@ -1205,59 +1170,34 @@ def _stamp_metadata(
                 h.update(chunk)
         input_sha = h.hexdigest()
     except OSError:
-        input_sha = "-"
+        input_sha = ""
 
-    meta["producer"] = f"nc-ocr-flow {STAMP_VERSION} (engine={engine})"
+    l2_map: dict[int, dict] = l2_pages or {}
+    escalated = sorted(p for p, v in l2_map.items() if v.get("escalate"))
+    l2_parts = []
+    for p in sorted(l2_map):
+        v = l2_map[p]
+        flag = ",esc" if v.get("escalate") else ""
+        l2_parts.append(f"p{p + 1}:{v.get('label')}:{v.get('confidence')}{flag}")
 
-    # Build Subject as a single line — keys appear in a fixed order so
-    # /status and triage scripts can grep reliably.
-    parts = [
-        f"OCR {ts}",
-        f"stamp_version={STAMP_VERSION}",
-        f"input_sha256={input_sha}",
-        "source=current",
-        "langs=rus+eng",
-        f"{engine}:api={engine_api}",
-        f"{engine}:ver={engine_ver}",
-        f"tesseract_pages={_ranges(tess_pages)}",
-        f"vlm_pages={_ranges(vlm_pages)}",
-    ]
-    if vlm_failed:
-        parts.append(f"vlm_failed={_ranges(vlm_failed)}")
-    if l2_pages:
-        # compact L2 verdicts: p5:combination:0.85,escalated
-        l2_parts = []
-        for p in sorted(l2_pages):
-            v = l2_pages[p]
-            flag = ",esc" if v.get("escalate") else ""
-            l2_parts.append(f"p{p + 1}:{v.get('label')}:{v.get('confidence')}{flag}")
-        parts.append(f"l2={';'.join(l2_parts)}")
-    meta["subject"] = " ".join(parts)
-
-    kw = f"nc-ocr-flow, ocr, stamp_version={STAMP_VERSION}"
-    # The machine-readable stamp token: one keyword, four fields, the first
-    # of which says WHO wrote the text layer. The legacy ``nc-ocr-flow``
-    # keyword stays for one release so an older reader still recognises us;
-    # the app's reader accepts both.
-    kw += f", {build_stamp_token(STAMP_VERSION, engine, engine_ver)}"
-    if vlm_failed:
-        kw += ", vlm-failed"
-    escalated = [p for p, v in (l2_pages or {}).items() if v.get("escalate")]
-    if escalated:
-        kw += ", handwriting"
-    meta["keywords"] = kw
-    doc.set_metadata(meta)
-
-    # Durable stamp: a custom XMP property under our private namespace.
-    # Pikepdf and Nextcloud's storage layer do not regenerate custom
-    # XMP namespaces, so this marker is the only field we can trust to
-    # survive an arbitrary number of WebDAV PUT cycles. See the module
-    # docstring of :func:`_already_stamped_by_us` for the matching read
-    # path.
-    doc.set_xml_metadata(_build_stamp_xmp(engine, engine_api, engine_ver))
-
-    _save_stamped_pdf(doc, pdf_path)
-    doc.close()
+    facts = ProvenanceFacts(
+        stamp_version=STAMP_VERSION,
+        engine=_nonel(provenance.get("engine")) or engine,
+        engine_runtime_name=_nonel(provenance.get("engine_runtime_name")),
+        engine_runtime_version=_nonel(provenance.get("engine_runtime_version")),
+        engine_api=_nonel(provenance.get("engine_api")),
+        engine_model=_nonel(provenance.get("engine_model")),
+        input_sha256=input_sha,
+        produced_at=datetime.datetime.now(datetime.UTC).astimezone().isoformat(timespec="seconds"),
+        langs="",
+        tesseract_pages=_ranges(tess_pages),
+        vlm_pages=_ranges(vlm_pages),
+        vlm_failed=_ranges(vlm_failed or []),
+        l2=";".join(l2_parts),
+        handwriting=_ranges(escalated),
+    )
+    write_stamp(pdf_path, facts)
+    return facts
 
 
 def _save_stamped_pdf(doc, pdf_path: Path) -> None:
@@ -1272,96 +1212,9 @@ def _save_stamped_pdf(doc, pdf_path: Path) -> None:
     write_in_place(doc, pdf_path, garbage=0)
 
 
-def _build_stamp_xmp(engine: str, engine_api: str = "unknown", engine_ver: str = "unknown") -> str:
-    """Build the XMP packet carrying our durable stamp.
-
-    Public so the test suite can construct the same packet without
-    round-tripping through a real PDF (the read path in
-    :func:`_already_stamped_by_us` accepts anything ElementTree can
-    parse, so the test can hand-construct a minimal ``<rdf:Description>``
-    and call the parser directly).
-    """
-    # xml.sax.saxutils.escape guards against engine strings that could
-    # break the XML (e.g. an engine named "foo&bar"); STAMP_VERSION is
-    # a literal so it's not strictly needed but we treat it uniformly.
-    from xml.sax.saxutils import escape
-
-    return (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n'
-        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
-        f'<rdf:Description xmlns:ncocr="{STAMP_XMP_NS}" rdf:about=""'
-        f' ncocr:stamp="{escape(STAMP_VERSION)}"'
-        f' ncocr:engine="{escape(engine)}"'
-        f' ncocr:engine_api="{escape(engine_api)}"'
-        f' ncocr:engine_ver="{escape(engine_ver)}"'
-        "/>\n"
-        "</rdf:RDF>\n"
-        "</x:xmpmeta>\n"
-    )
-
-
 def _parse_xmp_stamp(stream_bytes: bytes | str) -> dict[str, str]:
-    """Extract our stamp properties from an XMP packet.
-
-    Returns a dict of ``{key: value}`` for every ``ncocr:*`` attribute
-    found on the top-level ``rdf:Description``. Empty dict if the
-    stream cannot be parsed or contains no stamp — never raises.
-
-    Uses ``defusedxml`` when available to defang the well-known XXE /
-    billion-laughs attacks in stdlib's XML parsers. The XMP packet is
-    attacker-controlled in this service (it lives inside a PDF anyone
-    can upload via Nextcloud's WebDAV), so hardening the parser is
-    the right move; we only extract attribute values, never evaluate
-    anything inside the XML. Falls back to stdlib's ElementTree with
-    entity loading disabled if defusedxml is not installed — the
-    fallback is still safer than the default because the parser is
-    given an empty ``parser`` with no external entity resolver.
-    """
-    import logging as _logging
-    import xml.etree.ElementTree as ET
-
-    if isinstance(stream_bytes, bytes):
-        try:
-            text = stream_bytes.decode("utf-8", errors="replace")
-        except Exception:
-            return {}
-    else:
-        text = stream_bytes
-    if not text:
-        return {}
-    try:
-        try:
-            import defusedxml.ElementTree as _defused
-
-            root = _defused.fromstring(text)
-        except ImportError:
-            # stdlib fallback: parse without a default resolver so
-            # external entities cannot be fetched. The PDF we are
-            # reading is user-supplied, but we only use the parsed
-            # attribute values — never any DTD, never any node text
-            # outside ``rdf:Description`` attributes.
-            parser = ET.XMLParser()
-            with suppress(Exception):
-                parser.parser.SetParamEntityParsing(0)  # type: ignore[attr-defined]
-            root = ET.fromstring(text, parser=parser)
-    except ET.ParseError as exc:
-        _logging.getLogger(__name__).debug("XMP parse failed: %s", exc)
-        return {}
-    out: dict[str, str] = {}
-    for desc in root.iter():
-        tag = desc.tag
-        # Tag is "{<namespace>}Description" — accept both with and
-        # without an explicit namespace declaration.
-        if not (tag == "Description" or tag.endswith("}Description")):
-            continue
-        for k, v in desc.attrib.items():
-            if k.startswith(f"{{{STAMP_XMP_NS}}}"):
-                out[k[len(f"{{{STAMP_XMP_NS}}}") :]] = v
-        # A real PDF usually has exactly one rdf:Description at the
-        # top level, but iterate-all is harmless and matches how some
-        # tools emit the packet.
-    return out
+    """Extract our stamp properties from an XMP packet (delegates)."""
+    return parse_xmp_stamp(stream_bytes)
 
 
 def _already_stamped_by_us(path: Path) -> bool:
@@ -1378,11 +1231,8 @@ def _already_stamped_by_us(path: Path) -> bool:
          regenerates, so it survives the round-trip and is the only
          field we can rely on for a programmatic check.
 
-      2. **Subject fallback** — the long human-readable OCR summary
-         also carries ``stamp_version=STAMP_VERSION``. If the XMP
-         stream was somehow stripped (e.g. a stripping tool the user
-         ran by hand) but Subject is intact, we still recognise the
-         stamp.
+      2. *(gone as of 0.5)* the old Subject fallback — the XMP packet is
+         the only stamp source; a stripped packet means un-stamped.
 
     The check is strict about version: any stamp older than
     :data:`STAMP_VERSION` (or absent) returns ``False``. The previous
@@ -1409,7 +1259,7 @@ def _already_stamped_by_us(path: Path) -> bool:
     The user's actual safety criterion for "safe to skip":
       (a) provenance — Creator/Producer contain no OCR-tool string
           (``OCRmyPDF``, ``pikepdf``, ``Tesseract``, …) AND no
-          ``nc-ocr-flow`` stamp;
+          current-version stamp;
       (b) deep inspection is clean — pdf-inspector's
           ``pdf_type == "text_based"`` AND no encoding issues
           AND no invisible-text-layer flags on any page raster; AND
@@ -1440,10 +1290,9 @@ def _already_stamped_by_us(path: Path) -> bool:
                         return True
                 except Exception:
                     pass
-            # Secondary: Subject carries stamp_version=STAMP_VERSION too.
-            meta = doc.metadata or {}
-            subject = meta.get("subject", "") or ""
-            return f"stamp_version={STAMP_VERSION}" in subject
+            # No Subject fallback: the XMP packet IS the stamp now, and a
+            # stripped packet means un-stamped — which re-enters triage.
+            return False
     except Exception:
         return False
 
@@ -1920,7 +1769,7 @@ def _process_file(
 
             # Stamp PDF metadata: engine, timestamp, pages per engine
             with StageTimer("compose"):
-                _stamp_metadata(
+                stamp_facts = _stamp_metadata(
                     Path(result.output_pdf),
                     engine=result.engine_used,
                     vlm_pages=result.vlm_pages,
@@ -1950,6 +1799,8 @@ def _process_file(
                     engine_runtime_name=facts["engine_runtime_name"],
                     engine_runtime_version=facts["engine_runtime_version"],
                     engine_model=facts["engine_model"],
+                    input_sha256=stamp_facts.input_sha256,
+                    produced_at=stamp_facts.produced_at,
                     # The app trashes the source image in this same request,
                     # right after the PDF lands and under its write-time
                     # guard — unless the operator asked to keep originals.
@@ -2069,7 +1920,7 @@ def _process_file(
 
             # Stamp PDF metadata: engine, timestamp, pages per engine
             with StageTimer("compose"):
-                _stamp_metadata(
+                stamp_facts = _stamp_metadata(
                     Path(result.output_pdf),
                     engine=result.engine_used,
                     vlm_pages=result.vlm_pages,
@@ -2097,6 +1948,8 @@ def _process_file(
                     engine_runtime_name=facts["engine_runtime_name"],
                     engine_runtime_version=facts["engine_runtime_version"],
                     engine_model=facts["engine_model"],
+                    input_sha256=stamp_facts.input_sha256,
+                    produced_at=stamp_facts.produced_at,
                 )
 
             return {

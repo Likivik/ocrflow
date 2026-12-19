@@ -120,7 +120,9 @@ def test_stamp_metadata_survives_a_refused_incremental_save(tmp_path, monkeypatc
     check = real_open(str(pdf))
     try:
         assert check.page_count == 2
-        assert "nc-ocr-flow" in (check.metadata or {}).get("keywords", "")
+        # v0.5: the identity token, not the legacy keyword.
+        assert "ocrflow/0.5/google" in (check.metadata or {}).get("keywords", "")
+        assert "nc-ocr-flow" not in (check.metadata or {}).get("keywords", "")
     finally:
         check.close()
 

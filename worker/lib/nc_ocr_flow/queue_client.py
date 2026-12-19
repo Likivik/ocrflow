@@ -593,6 +593,8 @@ class QueueClient:
         engine_runtime_name: str | None = None,
         engine_runtime_version: str | None = None,
         engine_model: str | None = None,
+        input_sha256: str | None = None,
+        produced_at: str | None = None,
     ) -> dict[str, Any]:
         """Send the processed file back; the app stores it as the owner.
 
@@ -601,6 +603,10 @@ class QueueClient:
 
         ``engine`` and the four runtime facts are what the app settles the
         produced file with in the same request; absent facts are omitted.
+
+        ``input_sha256``/``produced_at`` are the stamp's identity facts: the
+        ledger mirrors them so stamp and db cannot drift (the 001019
+        lesson, applied to the fields the stamp gained at 0.5).
         """
         if not source.is_file():
             raise QueueProtocolError(f"result file {source} does not exist")
@@ -611,6 +617,11 @@ class QueueClient:
             engine_runtime_version,
             engine_model,
         )
+        if input_sha256:
+            params["input_sha256"] = input_sha256
+        if produced_at:
+            params["produced_at"] = produced_at
+
         with open(source, "rb") as handle:
             response = self.session.put(
                 f"{self.base_url}{API_PATH}/queue/{job_id}/file",
