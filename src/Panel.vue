@@ -1226,20 +1226,24 @@ export default {
 }
 
 /* Attention is a warning about files, not a failure of the app. The
-   card carries its meaning in the fill, so the fill must never argue
-   with its own text: dark ink on the amber, light on the green. The
-   toggle rule's `color: inherit` outranks a single class, so the ink
-   is restated at the toggle's own specificity. */
+/* The card carries its meaning in the fill, so the ink must be NC's
+   paired `-text` token, which flips automatically per theme (the old
+   hardcoded black/white inks failed two combos outright: bright
+   green + white was 1.18:1, dark amber + black 1.63:1). The fallbacks
+   are a tinted set whose own pairings are pinned by
+   tests/js/panelSummaryCardContrast.test.js. The toggle rule's
+   `color: inherit` outranks a single class, so the ink is restated at
+   the toggle's own specificity. */
 .ocrflow-panel__summary-card--warning,
 .ocrflow-panel__summary-card--warning.ocrflow-panel__summary-card--toggle{
-	background: var(--color-warning, #a88200);
-	color: #000;
+	background: var(--color-warning, #ffd28f);
+	color: var(--color-warning-text, #3d2b00);
 }
 
 .ocrflow-panel__summary-card--clear,
 .ocrflow-panel__summary-card--clear.ocrflow-panel__summary-card--toggle{
-	background: var(--color-success, #2d7b41);
-	color: #fff;
+	background: var(--color-success, #d8f3da);
+	color: var(--color-success-text, #005416);
 }
 
 .ocrflow-panel__summary-card--warning .ocrflow-panel__summary-label,
@@ -1274,12 +1278,12 @@ export default {
    never the generic hover wash that would erase the state. */
 .ocrflow-panel__summary-card--warning.ocrflow-panel__summary-card--toggle:hover,
 .ocrflow-panel__summary-card--warning.ocrflow-panel__summary-card--toggle:focus-visible{
-	background: var(--color-warning-hover, #6b5900);
+	background: var(--color-warning-hover, #eec36b);
 }
 
 .ocrflow-panel__summary-card--clear.ocrflow-panel__summary-card--toggle:hover,
 .ocrflow-panel__summary-card--clear.ocrflow-panel__summary-card--toggle:focus-visible{
-	background: var(--color-success-hover, #1f5f33);
+	background: var(--color-success-hover, #c2e6cb);
 }
 
 .ocrflow-panel__summary-card--toggle .ocrflow-panel__chevron{
