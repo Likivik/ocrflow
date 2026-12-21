@@ -203,6 +203,10 @@ class Outcomes
 			if (($row['origin'] ?? '') === 'stash') {
 				return Attention::RETRY_REFUSED;
 			}
+			// Re-check retryability per id: only a redo row may be re-OCR'd.
+			if ($this->retryPolicy->verdict((string) ($row['code'] ?? '')) !== RetryPolicy::VERDICT_REDO) {
+				return Attention::RETRY_REFUSED;
+			}
 			$this->attention->retryByFileId((int) $row['file_id'], (string) $row['path'], 'mine');
 			return Attention::RETRY_DONE;
 		}
@@ -509,6 +513,7 @@ class Outcomes
 			'engine_version' => $this->runtimeVersion($row),
 			'pages' => null,
 			'etag' => ($row['etag'] ?? null) !== null ? (string) $row['etag'] : null,
+			'foreign_source' => ($row['foreign_source'] ?? null) !== null && $row['foreign_source'] !== '' ? (string) $row['foreign_source'] : null,
 			'pending' => false,
 			'done' => $done,
 			'note' => $note,
@@ -561,7 +566,7 @@ class Outcomes
 			return [];
 		}
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('id', 'file_id', 'path', 'status', 'reason', 'engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'etag', 'updated_at')
+		$qb->select('id', 'file_id', 'path', 'status', 'reason', 'engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'etag', 'updated_at', 'foreign_source')
 			->from(self::LEDGER);
 		return $qb->executeQuery()->fetchAll();
 	}

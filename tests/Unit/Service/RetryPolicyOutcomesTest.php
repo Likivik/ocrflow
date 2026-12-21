@@ -257,6 +257,30 @@ class RetryPolicyOutcomesTest extends TestCase
 		$this->assertSame('error_worker_sent_unknown_code', $this->policy->canonical('unknown'));
 	}
 
+	/**
+	 * Drift tripwire for the panel's reason facet: every redo code must have
+	 * a renderable label, and every legacy alias must canonicalize onto a
+	 * known code (so a facet never shows one code twice).
+	 */
+	public function testEveryRedoCodeHasARenderableLabelAndEveryAliasCanonicalizes(): void
+	{
+		$redo = $this->policy->codesForVerdict(RetryPolicy::VERDICT_REDO);
+		$this->assertNotEmpty($redo);
+		foreach ($redo as $code) {
+			$entry = $this->policy->entry($code);
+			$this->assertNotNull($entry, $code . ' must have a catalog entry');
+			$this->assertNotSame('', trim((string) ($entry['short'] ?? '')), $code . ' must have a renderable short label');
+		}
+		foreach ($this->policy->vocabulary() as $code => $verdict) {
+			$this->assertSame($code, $this->policy->canonical($code), $code . ' canonicalizes to itself');
+		}
+		foreach (array_keys(\OCA\OcrFlow\Service\OutcomeCatalog::aliases()) as $alias) {
+			$canonical = $this->policy->canonical($alias);
+			$this->assertTrue($this->policy->isKnown($canonical), $alias . ' canonicalizes onto a known canonical code');
+			$this->assertSame($canonical, $this->policy->canonical($canonical), $alias . ' is idempotent');
+		}
+	}
+
 	public function testAnUnknownNameResolvesSafely(): void
 	{
 		// Unknown: still a bounded retry (the old fail-open rule), but the
