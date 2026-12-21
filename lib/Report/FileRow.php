@@ -56,6 +56,9 @@ class FileRow
 			'finished_at' => $finished,
 			'age' => $finished === null ? null : max(0, time() - $finished),
 			'origin' => $origin,
+			'foreign_source' => isset($raw['foreign_source']) && is_string($raw['foreign_source']) && trim($raw['foreign_source']) !== ''
+				? $raw['foreign_source']
+				: null,
 			'kind' => (($raw['verdict'] ?? null) === OutcomeCatalog::VERDICT_REDO) ? 'redo' : 'needs_fix',
 			'retryable' => $retryable,
 		];

@@ -48,6 +48,33 @@ class Ledger
 	}
 
 	/**
+	 * The normalized facet key for a foreign producer label: lowercase,
+	 * trimmed, whitespace collapsed to `-`. Missing or blank falls under
+	 * `unknown`, the same key the panel renders as "Unknown producer".
+	 */
+	public static function foreignKey(?string $label): string
+	{
+		if ($label === null) {
+			return 'unknown';
+		}
+		$normalized = preg_replace('/\s+/', '-', trim($label));
+		$normalized = strtolower((string) $normalized);
+		return $normalized === '' ? 'unknown' : $normalized;
+	}
+
+	/**
+	 * The raw label a facet shows: the stored producer string, or the
+	 * literal `unknown` token the frontend maps to "Unknown producer".
+	 */
+	public static function foreignLabel(?string $label): string
+	{
+		if ($label === null || trim($label) === '') {
+			return 'unknown';
+		}
+		return $label;
+	}
+
+	/**
 	 * The settled facts recorded in the ledger for THIS etag, or null.
 	 *
 	 * "Settled" is the third verdict class: these bytes were already written
@@ -178,7 +205,7 @@ class Ledger
 		$out = [];
 		foreach (array_chunk($fileIds, self::IN_CHUNK) as $chunk) {
 			$qb = $this->db->getQueryBuilder();
-			$qb->select('file_id', 'status', 'reason', 'engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model')
+			$qb->select('file_id', 'status', 'reason', 'engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'foreign_source')
 				->from(self::FILES)
 				->where($qb->expr()->in('file_id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)));
 			foreach ($qb->executeQuery()->fetchAll() as $row) {
@@ -191,6 +218,7 @@ class Ledger
 					'engine_runtime_name' => $row['engine_runtime_name'],
 					'engine_runtime_version' => $row['engine_runtime_version'],
 					'engine_model' => $row['engine_model'],
+					'foreign_source' => $row['foreign_source'] ?? null,
 				];
 			}
 		}
@@ -572,6 +600,9 @@ class Ledger
 		$engine = $result['engine'] ?? null;
 		$model = $result['engine_model'] ?? null;
 		$runtimeVersion = $result['engine_runtime_version'] ?? null;
+		$foreignSource = isset($result['foreign_source']) && is_string($result['foreign_source']) && trim($result['foreign_source']) !== ''
+			? trim($result['foreign_source'])
+			: null;
 
 		$this->writeLedger(
 			$job->getFileId(),
@@ -598,6 +629,7 @@ class Ledger
 				? (bool) $result['settled_under_lock']
 				: ($job->getRunEtag() !== null),
 			isset($result['settled_mtime']) ? (int) $result['settled_mtime'] : null,
+			foreignSource: $foreignSource,
 		);
 	}
 
@@ -690,6 +722,7 @@ class Ledger
 		bool $settle = false,
 		?string $stampInputSha256 = null,
 		?string $stampProducedAt = null,
+		?string $foreignSource = null,
 	): void {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('id', 'etag', 'reason', 'engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'stamp_version')->from(self::FILES)
@@ -753,6 +786,7 @@ class Ledger
 			'etag' => $w->createNamedParameter($etag),
 			'stamp_input_sha256' => $w->createNamedParameter($stampInputSha256),
 			'stamp_produced_at' => $w->createNamedParameter($stampProducedAt),
+			'foreign_source' => $w->createNamedParameter($foreignSource),
 			'settled_sha256' => $w->createNamedParameter($settledSha256),
 			'settled_under_lock' => $settledUnderLock === null
 				? $w->createNamedParameter(null)

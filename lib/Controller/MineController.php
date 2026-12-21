@@ -62,8 +62,12 @@ class MineController extends OCSController
 		$bucket = is_string($bucket) && $bucket !== '' ? $bucket : null;
 		$q = $this->request->getParam('q');
 		$q = is_string($q) && $q !== '' ? $q : null;
+		$reason = $this->request->getParam('reason');
+		$reason = is_string($reason) && $reason !== '' ? $reason : null;
+		$foreignSource = $this->request->getParam('foreign_source');
+		$foreignSource = is_string($foreignSource) && $foreignSource !== '' ? $foreignSource : null;
 
-		return new DataResponse($this->mine->list($uid, $limit, $offset, $bucket, $q));
+		return new DataResponse($this->mine->list($uid, $limit, $offset, $bucket, $q, $reason, $foreignSource));
 	}
 
 	/**
@@ -82,9 +86,21 @@ class MineController extends OCSController
 			return new DataResponse(['message' => 'CSRF check failed'], Http::STATUS_PRECONDITION_FAILED);
 		}
 
+		$filter = $this->request->getParam('filter');
+		if (is_array($filter)) {
+			$reason = $filter['reason'] ?? null;
+			$reason = is_string($reason) && $reason !== '' ? $reason : null;
+			$foreignSource = $filter['foreign_source'] ?? null;
+			$foreignSource = is_string($foreignSource) && $foreignSource !== '' ? $foreignSource : null;
+			if ($reason === null && $foreignSource === null) {
+				return new DataResponse(['message' => 'filter needs reason or foreign_source'], Http::STATUS_BAD_REQUEST);
+			}
+			return new DataResponse($this->mine->retryFiltered($uid, $reason, $foreignSource));
+		}
+
 		$ids = $this->request->getParam('ids');
 		if (!is_array($ids)) {
-			return new DataResponse(['message' => 'ids is required'], Http::STATUS_BAD_REQUEST);
+			return new DataResponse(['message' => 'ids or filter is required'], Http::STATUS_BAD_REQUEST);
 		}
 
 		return new DataResponse($this->mine->retry($uid, array_values($ids)));

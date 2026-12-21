@@ -9,6 +9,7 @@ namespace OCA\OcrFlow\Service;
 
 use OCA\OcrFlow\Storage\JobStore;
 use OCA\OcrFlow\Storage\DiskFiles;
+use OCA\OcrFlow\Storage\Ledger;
 use OCP\Files\Config\IUserMountCache;
 use OCP\Files\IRootFolder;
 use OCP\Files\NotFoundException;
@@ -77,11 +78,11 @@ class Mine
 	 *
 	 * @return array{rows: list<array<string, mixed>>, total: int, cap: int}
 	 */
-	public function list(string $uid, int $limit, int $offset = 0, ?string $bucket = null, ?string $search = null): array
+	public function list(string $uid, int $limit, int $offset = 0, ?string $bucket = null, ?string $search = null, ?string $reason = null, ?string $foreignSource = null): array
 	{
 		$prefix = UserScope::prefixFor($uid);
 		if ($prefix === '') {
-			return ['rows' => [], 'total' => 0, 'counts' => ['all' => 0, 'needs_fix' => 0, 'redo' => 0, 'damaged' => 0, 'failed' => 0, 'empty' => 0, 'decide' => 0], 'cap' => $this->attention->cap()];
+			return ['rows' => [], 'total' => 0, 'counts' => ['all' => 0, 'needs_fix' => 0, 'redo' => 0, 'damaged' => 0, 'failed' => 0, 'empty' => 0, 'decide' => 0], 'cap' => $this->attention->cap(), 'facets' => self::facetsOf([])];
 		}
 
 		$limit = max(1, $limit);
@@ -144,6 +145,16 @@ class Mine
 			$redoRows[] = $this->row($row, $origin, $origin !== 'stash');
 		}
 
+		// Facets come from the canonicalized base rows (aliases merge to one
+		// key), and the filters run over the same base before paging, so the
+		// heading, the facets and the rows describe the same world.
+		$facets = self::facetsOf(array_merge($jobRows, $redoRows));
+		$filtering = ($reason !== null && $reason !== '') || ($foreignSource !== null && $foreignSource !== '');
+		$jobRows = self::filterRows($jobRows, $reason, $foreignSource);
+		$redoRows = self::filterRows($redoRows, $reason, $foreignSource);
+		$jobTotal = $filtering ? count($jobRows) : (int) $jobResult['total'] + $emptyTotal;
+		$redoTotal = $filtering ? count($redoRows) : (int) $redoResult['total'];
+
 		// The four tab totals are world counts from their own queries; the
 		// actionable job total excludes the zero-byte disk rows, so the Empty
 		// tab's number is the disk count, not a subtraction. When the page's
@@ -171,16 +182,16 @@ class Mine
 		// dropped is exactly the two-doors disease this replaces.
 		$page = self::page(
 			$jobRows,
-			(int) $jobResult['total'] + $emptyTotal,
+			$jobTotal,
 			$redoRows,
-			(int) $redoResult['total'],
+			$redoTotal,
 			$bucket,
 			$offset,
 			$limit,
 			$world,
 		);
 
-		return $page + ['cap' => $this->attention->cap()];
+		return $page + ['cap' => $this->attention->cap(), 'facets' => $facets];
 	}
 
 	/**
@@ -264,7 +275,7 @@ class Mine
 	 */
 	public function retry(string $uid, array $ids): array
 	{
-		$result = ['retried' => 0, 'refused' => 0, 'refused_ids' => [], 'cap' => $this->attention->cap()];
+		$result = ['retried' => 0, 'refused' => 0, 'accepted_ids' => [], 'refused_ids' => [], 'cap' => $this->attention->cap()];
 		$prefix = UserScope::prefixFor($uid);
 		if ($prefix === '') {
 			return $result;
@@ -296,6 +307,7 @@ class Mine
 			}
 			if ($outcome === Attention::RETRY_DONE) {
 				$result['retried']++;
+				$result['accepted_ids'][] = $id;
 			} else {
 				$result['refused']++;
 				$result['refused_ids'][] = $id;
@@ -496,6 +508,99 @@ class Mine
 		}
 
 		return $result;
+	}
+
+	/**
+	 * Resolve a filter to the id set server-side, scoped to the caller:
+	 * the client never supplies ids for a filter action.
+	 *
+	 * @return list<int>
+	 */
+	public function idsForFilter(string $uid, ?string $reason, ?string $foreignSource): array
+	{
+		$result = $this->list($uid, self::MAX_ROWS, 0, null, null, $reason, $foreignSource);
+		$ids = [];
+		foreach ($result['rows'] as $row) {
+			$ids[] = (int) ($row['id'] ?? 0);
+		}
+		return array_values(array_unique(array_filter($ids, static fn (int $id): bool => $id > 0)));
+	}
+
+	/**
+	 * Retry every row matching the filter, re-resolving ids here and
+	 * re-checking retryability per id. Returns per-id accepted/refused, not
+	 * a bare total.
+	 *
+	 * @return array{retried: int, refused: int, accepted_ids: list<int>, refused_ids: list<int>, cap: int}
+	 */
+	public function retryFiltered(string $uid, ?string $reason, ?string $foreignSource): array
+	{
+		return $this->retry($uid, $this->idsForFilter($uid, $reason, $foreignSource));
+	}
+
+	/**
+	 * Facets over the canonicalized base rows: one reason tab per canonical
+	 * code (legacy aliases merge), and one foreign producer entry per
+	 * normalized key with its raw label and count.
+	 *
+	 * @param list<array<string, mixed>> $rows
+	 * @return array{reason: array<string, int>, foreign: array<string, array{label: string, count: int}>}
+	 */
+	public static function facetsOf(array $rows): array
+	{
+		$reason = [];
+		$foreign = [];
+		$policy = new RetryPolicy();
+		foreach ($rows as $row) {
+			$rawCode = isset($row['code']) && is_string($row['code']) && $row['code'] !== '' ? $row['code'] : null;
+			if ($rawCode !== null) {
+				$code = $policy->canonical($rawCode);
+				$reason[$code] = ($reason[$code] ?? 0) + 1;
+			}
+			$rawForeign = isset($row['foreign_source']) && is_string($row['foreign_source']) ? $row['foreign_source'] : null;
+			$key = Ledger::foreignKey($rawForeign);
+			if (!isset($foreign[$key])) {
+				$foreign[$key] = ['label' => Ledger::foreignLabel($rawForeign), 'count' => 0];
+			}
+			$foreign[$key]['count']++;
+			// The first raw label wins so the facet shows the producer once,
+			// not a mixture of whitespace variants.
+		}
+		arsort($reason);
+		return ['reason' => $reason, 'foreign' => $foreign];
+	}
+
+	/**
+	 * Filter rows by canonical reason code and/or normalized foreign key;
+	 * the filter is compared against canonicalized row values so an alias
+	 * filter finds the canonical row and vice versa.
+	 *
+	 * @param list<array<string, mixed>> $rows
+	 * @return list<array<string, mixed>>
+	 */
+	public static function filterRows(array $rows, ?string $reason, ?string $foreignSource): array
+	{
+		$policy = new RetryPolicy();
+		$wantReason = ($reason !== null && $reason !== '') ? $policy->canonical($reason) : null;
+		$wantForeign = ($foreignSource !== null && $foreignSource !== '') ? Ledger::foreignKey($foreignSource) : null;
+		if ($wantReason === null && $wantForeign === null) {
+			return $rows;
+		}
+		return array_values(array_filter($rows, static function (array $row) use ($policy, $wantReason, $wantForeign): bool {
+			if ($wantReason !== null) {
+				$rowCode = isset($row['code']) && is_string($row['code']) && $row['code'] !== '' ? $row['code'] : null;
+				if ($rowCode === null || $policy->canonical($rowCode) !== $wantReason) {
+					return false;
+				}
+			}
+			if ($wantForeign !== null) {
+				$rowForeign = isset($row['foreign_source']) && is_string($row['foreign_source']) ? $row['foreign_source'] : null;
+				if (Ledger::foreignKey($rowForeign) !== $wantForeign) {
+					return false;
+				}
+			}
+			return true;
+		}));
 	}
 
 	/**

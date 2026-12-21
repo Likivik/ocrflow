@@ -807,6 +807,7 @@ class QueueController extends OCSController
 			'pages' => $this->nullableInt('pages'),
 			'chars' => $this->nullableInt('chars'),
 			'stamp_version' => $this->nullableString('stamp_version'),
+			'foreign_source' => $this->nullableString('foreign_source'),
 			'stage_events' => $this->stageEventsParam(),
 		], $claimToken);
 		// ``applied: false`` means this worker no longer holds the claim (its
