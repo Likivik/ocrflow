@@ -59,6 +59,11 @@
 			{{ t('Could not read your files: {reason}', { reason: mineLoadError }) }}
 		</NcNoteCard>
 		<div v-if="attentionOpen" id="ocrflow-panel-attention" class="ocrflow-panel__attention">
+			<!-- The notice sits outside the v-if chain so it is shown even
+			     when the fallback (All) list is itself empty. -->
+			<p v-if="drainedNotice" class="ocrflow-panel__drained" role="status">
+				{{ t('Nothing left in this group.') }}
+			</p>
 			<p v-if="!mineLoaded" class="ocrflow-panel__empty">
 				{{ t('Reading your files…') }}
 			</p>
@@ -69,14 +74,18 @@
 			</p>
 			<template v-else>
 				<div class="ocrflow-panel__filters">
-					<div class="ocrflow-panel__chips" role="group" :aria-label="t('Filter by problem')">
+					<!-- The tabs are rendered from the server's own facet counts,
+					     never from the rows on this page: a tab that only counted
+					     the page would contradict the heading above it. -->
+					<div class="ocrflow-panel__chips" role="tablist" :aria-label="t('Filter by outcome')">
 						<NcButton
-							v-for="chip in filterChips"
-							:key="chip.id"
-							:pressed="activeFilter === chip.id"
+							v-for="tab in tabs"
+							:key="tab.id"
+							:pressed="activeFilter === tab.id"
 							variant="tertiary"
-							@click="activeFilter = chip.id">
-							{{ chip.label }} ({{ chip.count }})
+							class="ocrflow-panel__tab"
+							@click="selectTab(tab.id)">
+							{{ tab.label }} ({{ tab.count }})
 						</NcButton>
 					</div>
 					<NcTextField
@@ -86,6 +95,24 @@
 						placeholder="Scans/2026" />
 				</div>
 
+				<!-- The producer chips only exist inside the foreign tab: they
+				     narrow that bucket, they are not another top-level tab. -->
+				<div
+					v-if="isForeignTab && foreignChips.length"
+					class="ocrflow-panel__chips ocrflow-panel__foreign"
+					role="group"
+					:aria-label="t('Filter by producer')">
+					<NcButton
+						v-for="chip in foreignChips"
+						:key="chip.key"
+						:pressed="activeForeign === chip.value"
+						variant="tertiary"
+						class="ocrflow-panel__facet"
+						@click="toggleForeign(chip.value)">
+						{{ chip.label }} · {{ chip.count }}
+					</NcButton>
+				</div>
+
 				<div class="ocrflow-panel__list-head">
 					<NcCheckboxRadioSwitch
 						type="checkbox"
@@ -93,6 +120,13 @@
 						@update:checked="toggleAllVisible">
 						{{ t('Select all shown ({count})', { count: visibleRows.length }) }}
 					</NcCheckboxRadioSwitch>
+					<NcButton
+						class="ocrflow-panel__select-all"
+						variant="tertiary"
+						:disabled="mineBusy || countsStale || !mineFiltered || mineTotal < 1"
+						@click="selectAllMatching">
+						{{ t('Select all {count} matching', { count: mineTotal }) }}
+					</NcButton>
 					<span class="ocrflow-panel__list-count">
 						{{ t('{shown} of {total} shown', { shown: mineRows.length, total: mineTotal }) }}
 					</span>
@@ -130,19 +164,33 @@
 
 				<!-- Sticky, because the selection is about rows that may have
 				     scrolled away: the bar says how many and what will happen. -->
-				<div v-if="selectedCount" class="ocrflow-panel__bulk">
+				<div v-if="selectedCount || filterSelection" class="ocrflow-panel__bulk">
 					<span class="ocrflow-panel__bulk-count">
-						{{ t('{count} selected', { count: selectedCount }) }}
+						{{ t('{count} selected', { count: filterSelection ? filterSelectionCount : selectedCount }) }}
 					</span>
-					<NcButton
-						v-if="selectedRetryableCount"
-						:disabled="mineBusy"
-						@click="bulkRetry">
-						{{ t('Retry {count}', { count: selectedRetryableCount }) }}
-					</NcButton>
-					<NcButton variant="error" :disabled="mineBusy" @click="askDeleteSelected">
-						{{ t('Delete {count}', { count: selectedCount }) }}
-					</NcButton>
+					<!-- A filter selection is the server's count over the whole
+					     bucket; the retry sends the filter, not a page of ids. -->
+					<template v-if="filterSelection">
+						<NcButton
+							:disabled="mineBusy || countsStale"
+							@click="bulkRetryFilter">
+							{{ t('Retry {count}', { count: filterSelectionCount }) }}
+						</NcButton>
+						<NcButton variant="tertiary" @click="clearFilterSelection">
+							{{ t('Clear') }}
+						</NcButton>
+					</template>
+					<template v-else>
+						<NcButton
+							v-if="selectedRetryableCount"
+							:disabled="mineBusy || countsStale"
+							@click="bulkRetry">
+							{{ t('Retry {count}', { count: selectedRetryableCount }) }}
+						</NcButton>
+						<NcButton variant="error" :disabled="mineBusy || countsStale" @click="askDeleteSelected">
+							{{ t('Delete {count}', { count: selectedCount }) }}
+						</NcButton>
+					</template>
 				</div>
 				<!-- Paging, not truncation: the rows past the first page used to
 				     be unreachable — a list with no door past row 50 hides its
@@ -274,18 +322,70 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 
 const BASE = '/ocs/v2.php/apps/ocrflow/api/v1'
 
-// The filter chips are a READING of the reason_code, not a second source of
-// truth: every bucket below names codes the server already decided on, so a
-// file cannot appear under "Damaged" here and under something else in the
-// admin worklist. A code nobody mapped falls into "Failed" only if it is an
-// error, and into nothing at all otherwise.
-const BUCKETS = [
-	{ id: 'all', label: 'All' },
-	{ id: 'damaged', label: 'Damaged' },
-	{ id: 'empty', label: 'Empty' },
-	{ id: 'failed', label: 'Failed' },
-	{ id: 'decide', label: 'To decide' },
+// The top-level tabs are a READING of the server's `facets.reason` payload:
+// the server counts the world, the panel only names the buckets. A code the
+// fallback map does not know is humanized rather than hidden, and a code with
+// zero files is not a tab.
+const FALLBACK_LABELS = {
+	error_file_broken: 'Damaged',
+	damaged: 'Damaged',
+	error_source_file_zero_bytes: 'Empty',
+	empty: 'Empty',
+	error: 'Failed',
+	failed: 'Failed',
+	redo: 'Suspected foreign OCR',
+	decide: 'Suspected foreign OCR',
+	foreign: 'Suspected foreign OCR',
+}
+
+const FALLBACK_ORDER = [
+	'error_file_broken',
+	'damaged',
+	'error_source_file_zero_bytes',
+	'empty',
+	'error',
+	'failed',
+	'redo',
+	'decide',
+	'foreign',
 ]
+
+// The bucket that carries the foreign-producer facet.
+const FOREIGN_REASON = 'redo'
+
+// Counts older than the 5 s poll window cannot be trusted for an action that
+// says "Retry 71": the world may have moved since the number was read.
+const STALE_MS = 5000
+
+function reasonLabel(code) {
+	const key = String(code ?? '')
+	if (Object.prototype.hasOwnProperty.call(FALLBACK_LABELS, key)) {
+		return FALLBACK_LABELS[key]
+	}
+	const words = key.replace(/^error_/, '').replace(/_/g, ' ').trim()
+	if (words === '') {
+		return key
+	}
+	return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function normalizeFacets(raw) {
+	const reason = {}
+	const reasonSource = raw && raw.reason && typeof raw.reason === 'object' ? raw.reason : {}
+	for (const [code, count] of Object.entries(reasonSource)) {
+		reason[code] = Number(count) || 0
+	}
+	const foreign = {}
+	const foreignSource = raw && raw.foreign && typeof raw.foreign === 'object' ? raw.foreign : {}
+	for (const [key, entry] of Object.entries(foreignSource)) {
+		if (!entry || typeof entry !== 'object') {
+			continue
+		}
+		const label = typeof entry.label === 'string' && entry.label !== '' ? entry.label : 'unknown'
+		foreign[key] = { label, count: Number(entry.count) || 0 }
+	}
+	return { reason, foreign }
+}
 
 export default {
 	name: 'OcrFlowPanel',
@@ -337,6 +437,22 @@ export default {
 			// comes from one server answer, never from counting the page.
 			mineTotal: 0,
 			mineCounts: { all: 0, needs_fix: 0, redo: 0 },
+			// The server's facets: reason counts over the world, and the
+			// foreign producers inside the redo bucket. Updated with every
+			// list answer; `mineFacetsAt` is when the numbers were read.
+			mineFacets: { reason: {}, foreign: {} },
+			mineFacetsAt: 0,
+			nowTick: typeof Date !== 'undefined' ? Date.now() : 0,
+			// The foreign producer chip chosen inside the foreign tab, by
+			// the raw string the server filters on (or "unknown").
+			activeForeign: null,
+			// A filter-based selection: the active filter object the retry
+			// sends instead of a page of row ids. Null when rows are selected.
+			filterSelection: null,
+			// True after the active tab drained and the panel fell back to All.
+			drainedNotice: false,
+			suppressFilterLoad: false,
+			keepDrainedNotice: false,
 			mineNextOffset: null,
 			searchTimer: null,
 			mineLoaded: false,
@@ -375,15 +491,69 @@ export default {
 		queueTotal() {
 			return (Number(this.counts?.queued) || 0) + (Number(this.counts?.claimed) || 0)
 		},
-		// Whatever the queue reports, rendered as-is: hardcoding the status list
-		// here would silently drop a new state ("claimed" was added that way).
-		filterChips() {
-			return BUCKETS.map((bucket) => ({
-				...bucket,
-				label: this.t(bucket.label),
-				// The server's counts, over the world — not over the page.
-				count: Number(this.mineCounts?.[bucket.id]) || 0,
-			}))
+		// The tabs the server's reason facet supports right now: All first
+		// and always visible, every bucket with a non-zero count, zero-count
+		// buckets hidden. No hardcoded tab list to drift out of date.
+		tabs() {
+			const listed = [
+				{
+					id: 'all',
+					label: this.t('All'),
+					count: Number(this.mineCounts?.all) || Number(this.mineTotal) || 0,
+				},
+			]
+			const reason = this.mineFacets?.reason ?? {}
+			const codes = Object.keys(reason)
+				.filter((code) => (Number(reason[code]) || 0) > 0)
+				.sort((a, b) => {
+					const ia = FALLBACK_ORDER.indexOf(a)
+					const ib = FALLBACK_ORDER.indexOf(b)
+					if (ia !== -1 && ib !== -1) {
+						return ia - ib
+					}
+					if (ia !== -1) {
+						return -1
+					}
+					if (ib !== -1) {
+						return 1
+					}
+					return a.localeCompare(b)
+				})
+				.map((code) => ({
+					id: code,
+					label: this.t(reasonLabel(code)),
+					count: Number(reason[code]) || 0,
+				}))
+			return [...listed, ...codes]
+		},
+		isForeignTab() {
+			return this.activeFilter === FOREIGN_REASON
+		},
+		// Producer chips inside the foreign tab, from facets.foreign. The
+		// label is the raw producer string; "unknown" is spelled out.
+		foreignChips() {
+			const foreign = this.mineFacets?.foreign ?? {}
+			return Object.entries(foreign)
+				.filter(([, entry]) => entry && (Number(entry.count) || 0) > 0)
+				.map(([key, entry]) => {
+					const raw = entry.label === 'unknown' || entry.label === '' ? 'unknown' : entry.label
+					return {
+						key,
+						value: raw,
+						label: raw === 'unknown' ? this.t('Unknown producer') : raw,
+						count: Number(entry.count) || 0,
+					}
+				})
+				.sort((a, b) => (b.count - a.count) || a.label.localeCompare(b.label))
+		},
+		// Stale when the last list answer is older than the poll window.
+		countsStale() {
+			return (Number(this.nowTick) || 0) - (Number(this.mineFacetsAt) || 0) > STALE_MS
+		},
+		// The server resolved this number for the active filter; the bulk bar
+		// shows it rather than counting the visible page.
+		filterSelectionCount() {
+			return Number(this.mineTotal) || 0
 		},
 		mineFiltered() {
 			return this.activeFilter !== 'all' || this.pathQuery.trim() !== ''
@@ -493,6 +663,13 @@ export default {
 			this.searchTimer = window.setTimeout(() => this.loadMine(), 400)
 		},
 		activeFilter() {
+			// A drained-tab fallback switches to All itself and reloads once,
+			// so the watcher must not fire a second request for the same move.
+			if (this.suppressFilterLoad) {
+				this.suppressFilterLoad = false
+				return
+			}
+			this.filterSelection = null
 			this.loadMine()
 		},
 		processedGroupBy() {
@@ -573,7 +750,49 @@ export default {
 		},
 		clearFilters() {
 			this.activeFilter = 'all'
+			this.activeForeign = null
+			this.filterSelection = null
+			this.drainedNotice = false
 			this.pathQuery = ''
+		},
+		selectTab(id) {
+			if (this.activeFilter === id) {
+				return
+			}
+			this.activeForeign = null
+			this.filterSelection = null
+			this.drainedNotice = false
+			this.activeFilter = id
+		},
+		toggleForeign(value) {
+			this.activeForeign = this.activeForeign === value ? null : value
+			this.filterSelection = null
+			this.drainedNotice = false
+			this.loadMine()
+		},
+		// The active filter object: reason + foreign producer + the path
+		// search when one is typed. This is what select-all sends.
+		buildFilter() {
+			const filter = {
+				reason: this.activeFilter === 'all' ? null : this.activeFilter,
+				foreign_source: this.activeForeign ?? null,
+			}
+			if (this.pathQuery.trim() !== '') {
+				filter.q = this.pathQuery.trim()
+			}
+			return filter
+		},
+		// "Select all N": an explicit selection of the server-resolved filter,
+		// not of the page's visible ids. The bulk bar shows the server count.
+		selectAllMatching() {
+			if (!this.mineFiltered) {
+				return
+			}
+			this.selected = []
+			this.filterSelection = this.buildFilter()
+		},
+		clearFilterSelection() {
+			this.filterSelection = null
 		},
 		isSelected(row) {
 			return this.selected.includes(this.rowKey(row))
@@ -582,6 +801,7 @@ export default {
 			const key = this.rowKey(row)
 			if (checked === true && !this.selected.includes(key)) {
 				this.selected = [...this.selected, key]
+				this.filterSelection = null
 			}
 			if (checked !== true) {
 				this.selected = this.selected.filter((k) => k !== key)
@@ -589,6 +809,7 @@ export default {
 		},
 		toggleAllVisible(checked) {
 			const keys = this.visibleRows.map((row) => this.rowKey(row))
+			this.filterSelection = null
 			if (checked === true) {
 				this.selected = Array.from(new Set([...this.selected, ...keys]))
 			} else {
@@ -618,10 +839,18 @@ export default {
 				const query = pageQuery({
 					limit: 50,
 					offset: append ? (this.mineNextOffset ?? 0) : 0,
-					bucket: this.activeFilter,
 					q: this.pathQuery.trim(),
 				})
-				const { data } = await axios.get(`${BASE}/mine?${query}`, { headers: { 'OCS-APIRequest': 'true' } })
+				// The active filter rides to the server: reason is the
+				// canonical tab code, foreign_source the raw producer string.
+				const params = [query]
+				if (this.activeFilter !== 'all') {
+					params.push(`reason=${encodeURIComponent(this.activeFilter)}`)
+				}
+				if (this.activeForeign) {
+					params.push(`foreign_source=${encodeURIComponent(this.activeForeign)}`)
+				}
+				const { data } = await axios.get(`${BASE}/mine?${params.join('&')}`, { headers: { 'OCS-APIRequest': 'true' } })
 				const answer = data?.ocs?.data ?? {}
 				const rows = answer.rows
 				// A malformed answer must not render as "nothing needs
@@ -634,6 +863,9 @@ export default {
 				this.mineRows = append ? mergePages(this.mineRows, rows) : rows
 				this.mineTotal = Number.isFinite(total) ? total : this.mineRows.length
 				this.mineCounts = answer.counts ?? this.mineCounts
+				this.mineFacets = normalizeFacets(answer.facets)
+				this.mineFacetsAt = Date.now()
+				this.nowTick = this.mineFacetsAt
 				this.mineNextOffset = nextOffset(this.mineRows.length, this.mineTotal)
 				if (!append) {
 					// A selection that survived a reload would point at rows the
@@ -641,6 +873,29 @@ export default {
 					// may be mid-selection and the rows only change under them.
 					const keys = new Set(this.mineRows.map((row) => this.rowKey(row)))
 					this.selected = this.selected.filter((key) => keys.has(key))
+					// A tab (or producer chip) that drained to zero after an
+					// action is not a place to stand: fall back to All and say
+					// so, rather than showing an empty tab as if it were true.
+					const hadFallback = this.keepDrainedNotice === true
+					this.keepDrainedNotice = false
+					if (!hadFallback) {
+						this.drainedNotice = false
+					}
+					const drained = this.drainedTarget()
+					if (drained) {
+						this.filterSelection = null
+						this.activeForeign = drained === 'foreign' ? null : this.activeForeign
+						if (drained === 'reason') {
+							this.suppressFilterLoad = true
+							this.activeFilter = 'all'
+							this.activeForeign = null
+						}
+						this.drainedNotice = true
+						this.keepDrainedNotice = true
+						await this.loadMine()
+						this.suppressFilterLoad = false
+						return
+					}
 				}
 				this.mineLoaded = true
 				this.mineLoadError = ''
@@ -663,6 +918,25 @@ export default {
 				}
 			}
 		},
+		// Which tab/chip has no files left, if any: 'reason' for a whole tab,
+		// 'foreign' for a producer chip inside the foreign tab.
+		drainedTarget() {
+			const reason = this.mineFacets?.reason ?? {}
+			if (this.activeFilter !== 'all' && (Number(reason[this.activeFilter]) || 0) === 0) {
+				return 'reason'
+			}
+			if (this.activeForeign) {
+				const foreign = this.mineFacets?.foreign ?? {}
+				const entry = Object.entries(foreign).find(([key, value]) => {
+					const raw = value?.label === 'unknown' || !value?.label ? 'unknown' : value.label
+					return key === this.activeForeign || raw === this.activeForeign
+				})
+				if (!entry || (Number(entry[1]?.count) || 0) === 0) {
+					return 'foreign'
+				}
+			}
+			return null
+		},
 		async loadMore() {
 			await this.loadMine({ append: true })
 		},
@@ -678,13 +952,24 @@ export default {
 			}
 			await this.requestRetry(ids)
 		},
-		async requestRetry(ids) {
+		// Bucket-level retry: the request carries the filter, the server
+		// resolves the ids and refuses the ones that are not retryable.
+		async bulkRetryFilter() {
+			if (!this.filterSelection) {
+				return
+			}
+			await this.requestRetry(this.filterSelection)
+		},
+		async requestRetry(idsOrFilter) {
 			this.mineError = ''
 			this.mineMessage = ''
+			// Existing per-row/selection behavior sends {ids}; a filter-based
+			// selection sends {filter}. The server answers both shapes.
+			const payload = Array.isArray(idsOrFilter) ? { ids: idsOrFilter } : { filter: idsOrFilter }
 			try {
 				const { data } = await axios.post(
 					`${BASE}/mine/retry`,
-					{ ids },
+					payload,
 					{ headers: { 'OCS-APIRequest': 'true' } },
 				)
 				const result = data?.ocs?.data ?? {}
@@ -699,6 +984,7 @@ export default {
 				} else {
 					this.mineMessage = this.t('Queued for another attempt.')
 				}
+				this.filterSelection = null
 				await this.loadMine()
 				// A retry re-enters the queue: the queue numbers move now,
 				// not on the next poll tick.
@@ -883,6 +1169,9 @@ export default {
 		startPolling() {
 			this.stopPolling()
 			this.pollTimer = window.setInterval(() => {
+				// The clock moves even when a poll is skipped or fails: counts
+				// age out of the window and the bulk bar stops trusting them.
+				this.nowTick = Date.now()
 				if (document.visibilityState === 'visible') {
 					this.poll()
 				}
