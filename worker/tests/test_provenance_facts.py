@@ -5,7 +5,7 @@ carries that belongs in the stamp is a named field here; both serializers
 consume this object and nothing else.
 """
 
-from nc_ocr_flow.provenance import ProvenanceFacts, build_stamp_token
+from nc_ocr_flow.provenance import LayerOrigin, ProvenanceFacts, build_stamp_token, ocr_layer_origin
 
 FACTS = ProvenanceFacts(
     stamp_version="0.5",
@@ -106,3 +106,35 @@ def test_the_app_payload_carries_the_same_fields() -> None:
     assert payload["engine_api"] == "v1"
     assert payload["engine_model"] == ""
     assert "input_sha256" in payload and "produced_at" in payload
+
+
+def test_layer_origin_carries_raw_source_and_mangled_token(tmp_path) -> None:
+    """A foreign layer keeps the raw producer beside the legacy token."""
+    import pymupdf
+
+    pdf = tmp_path / "foreign.pdf"
+    raw = "Genius Scan " + "Edition " * 11 + "Edition"
+    doc = pymupdf.open()
+    page = doc.new_page()
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 10, 10), False)
+    pix.clear_with(200)
+    page.insert_image(page.rect, pixmap=pix)
+    page.insert_text(
+        (72, 72),
+        "Invisible OCR text layer long enough to classify as foreign",
+        render_mode=3,
+    )
+    doc.set_metadata({"producer": raw})
+    doc.save(str(pdf))
+    doc.close()
+
+    origin = ocr_layer_origin(pdf)
+
+    assert isinstance(origin, LayerOrigin)
+    assert origin.origin == "suspected_foreign"
+    # Raw producer: spaces intact and never truncated.
+    assert origin.source == raw
+    # Token keeps the legacy hyphenated/truncated form.
+    assert origin.token == f"foreign/{raw.replace(' ', '-')[:80]}"
+    assert len(origin.source) > 80
+    assert " " in origin.source

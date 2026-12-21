@@ -1893,6 +1893,9 @@ def _process_file(
                     "skipped": True,
                     "reason": skip_reason,
                 }
+                # Shape stability: every skip outcome carries the key; only a
+                # suspected-foreign layer names the raw producer/creator.
+                outcome["foreign_source"] = None
                 if origin is not None:
                     # The provenance the classification read rides on the
                     # result: the app's ledger row stores the parsed engine
@@ -1901,6 +1904,8 @@ def _process_file(
                     outcome["engine"] = origin.engine or None
                     outcome["engine_version"] = origin.engine_version or None
                     outcome["stamp_version"] = origin.stamp_version or None
+                    if origin.origin == "suspected_foreign":
+                        outcome["foreign_source"] = origin.source or None
                 return outcome
 
             log.info("OCR-ing PDF (engine=%s force=%s): %s", engine, force, nc_path)

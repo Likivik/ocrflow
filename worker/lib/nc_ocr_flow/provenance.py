@@ -267,6 +267,8 @@ class LayerOrigin:
     stamp_version: str = ""
     #: For ``native``/``suspected_foreign``: the best-effort provenance token.
     token: str = ""
+    #: For ``suspected_foreign``: the raw Producer/Creator string, unmangled.
+    source: str = ""
 
     @property
     def below_bar(self) -> bool:
@@ -359,10 +361,12 @@ def ocr_layer_origin(path: str | Path) -> LayerOrigin:
         )
         invisible_foreign = any(_text_is_invisible_under_image(page) for page in iter(doc))
         if marker_hit is not None or invisible_foreign:
-            source = (producer or creator or "unknown").replace(" ", "-")[:80]
+            raw_source = producer or creator or "unknown"
+            source = raw_source.replace(" ", "-")[:80]
             return LayerOrigin(
                 origin="suspected_foreign",
                 token=f"foreign/{source}",
+                source=raw_source,
             )
 
         pages = max(1, doc.page_count)

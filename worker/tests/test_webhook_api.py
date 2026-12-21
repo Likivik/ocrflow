@@ -843,6 +843,102 @@ def test_process_file_skip_reasons_distinguish_stamped_vs_born_digital(
     assert res_clean.get("reason") != ws.SKIP_REASON_LEGACY
 
 
+def _write_origin_pdf(path, *, producer="", keywords="", invisible_ocr=False):
+    """Write a PDF whose provenance classifies as one of ours/native/foreign."""
+    fitz = pytest.importorskip("fitz")
+    doc = fitz.open()
+    page = doc.new_page()
+    if invisible_ocr:
+        pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 10, 10), False)
+        pix.clear_with(200)
+        page.insert_image(page.rect, pixmap=pix)
+        page.insert_text(
+            (72, 72),
+            "Invisible OCR text layer from a foreign scanner " * 2,
+            render_mode=3,
+        )
+    else:
+        page.insert_text((72, 72), "Hello world born-digital text " * 4)
+    meta = {}
+    if producer:
+        meta["producer"] = producer
+    if keywords:
+        meta["keywords"] = keywords
+    if meta:
+        doc.set_metadata(meta)
+    doc.save(str(path))
+    doc.close()
+
+
+def _run_skip_branch(monkeypatch, pdf, nc_path, *, stamped, needs_ocr):
+    import shutil
+
+    monkeypatch.setattr(ws, "_already_stamped_by_us", lambda _path: stamped)
+    monkeypatch.setattr(ws, "_webdav_download", lambda nc, dest: shutil.copy2(pdf, dest))
+    monkeypatch.setattr(ws, "_webdav_upload", lambda *a, **k: None)
+    monkeypatch.setattr(ws, "_webdav_replace_atomic", lambda *a, **k: None)
+    monkeypatch.setattr(ws, "_stamp_metadata", lambda *a, **k: _stub_stamp_facts())
+
+    def fake_classify(_path):
+        return {
+            "needs_ocr": needs_ocr,
+            "pdf_type": "text_based",
+            "confidence": 1.0,
+            "has_encoding_issues": False,
+        }
+
+    with patch.object(ws, "classify_pdf", side_effect=fake_classify):
+        return ws._process_file(nc_path, node_id=21, engine="google", force=False)
+
+
+def test_skip_outcomes_carry_foreign_source(monkeypatch, tmp_path):
+    """Every skip branch has ``foreign_source``; only foreign names a source."""
+    foreign_pdf = tmp_path / "foreign.pdf"
+    _write_origin_pdf(
+        foreign_pdf,
+        producer="Genius Scan",
+        invisible_ocr=True,
+    )
+    res_foreign = _run_skip_branch(
+        monkeypatch,
+        foreign_pdf,
+        "/likivik/files/foreign.pdf",
+        stamped=False,
+        needs_ocr=True,
+    )
+    assert res_foreign.get("skipped") is True
+    assert res_foreign.get("reason") == ws.SKIP_REASON_SUSPECTED_FOREIGN
+    assert res_foreign["foreign_source"] == "Genius Scan"
+
+    native_pdf = tmp_path / "native.pdf"
+    _write_origin_pdf(native_pdf, producer="Microsoft Word")
+    res_native = _run_skip_branch(
+        monkeypatch,
+        native_pdf,
+        "/likivik/files/native.pdf",
+        stamped=False,
+        needs_ocr=False,
+    )
+    assert res_native.get("skipped") is True
+    assert res_native.get("reason") == ws.SKIP_REASON_BORN_DIGITAL
+    assert "foreign_source" in res_native
+    assert res_native["foreign_source"] is None
+
+    ours_pdf = tmp_path / "ours.pdf"
+    _write_origin_pdf(ours_pdf, keywords="ocrflow/0.5/google")
+    res_ours = _run_skip_branch(
+        monkeypatch,
+        ours_pdf,
+        "/likivik/files/ours.pdf",
+        stamped=True,
+        needs_ocr=False,
+    )
+    assert res_ours.get("skipped") is True
+    assert res_ours.get("reason") == ws.SKIP_REASON_STAMPED_BY_US
+    assert "foreign_source" in res_ours
+    assert res_ours["foreign_source"] is None
+
+
 def test_needs_ocr_decision_force_true_returns_true_none(monkeypatch, tmp_path):
     """Unit-level contract for ``_needs_ocr_decision``: ``force=True`` bypasses.
 
