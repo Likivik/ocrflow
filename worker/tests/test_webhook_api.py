@@ -908,7 +908,7 @@ def test_skip_outcomes_carry_foreign_source(monkeypatch, tmp_path):
     )
     assert res_foreign.get("skipped") is True
     assert res_foreign.get("reason") == ws.SKIP_REASON_SUSPECTED_FOREIGN
-    assert res_foreign["foreign_source"] == "Genius Scan"
+    assert res_foreign["foreign_source"] == "GeniusScan"
 
     native_pdf = tmp_path / "native.pdf"
     _write_origin_pdf(native_pdf, producer="Microsoft Word")
