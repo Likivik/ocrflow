@@ -34,3 +34,4 @@ tests/corpora/cache/
 
 # Local working notes: plans, reviews, scratch — never part of the app.
 .hermes/
+.worktrees/

@@ -109,11 +109,11 @@ def test_the_app_payload_carries_the_same_fields() -> None:
 
 
 def test_layer_origin_carries_raw_source_and_mangled_token(tmp_path) -> None:
-    """A foreign layer keeps the raw producer beside the legacy token."""
+    """An UNKNOWN foreign layer keeps the raw producer beside the legacy token."""
     import pymupdf
 
     pdf = tmp_path / "foreign.pdf"
-    raw = "Genius Scan " + "Edition " * 11 + "Edition"
+    raw = "Mystery Widget Press " + "Edition " * 11 + "Edition"
     doc = pymupdf.open()
     page = doc.new_page()
     pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 10, 10), False)
@@ -138,3 +138,42 @@ def test_layer_origin_carries_raw_source_and_mangled_token(tmp_path) -> None:
     assert origin.token == f"foreign/{raw.replace(' ', '-')[:80]}"
     assert len(origin.source) > 80
     assert " " in origin.source
+
+
+def test_known_producer_resolves_to_stable_label(tmp_path) -> None:
+    """A producer on the known list pins the label — variants collapse to one name."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 10, 10), False)
+    pix.clear_with(200)
+    page.insert_image(page.rect, pixmap=pix)
+    page.insert_text(
+        (72, 72),
+        "Invisible OCR text layer long enough to classify as foreign",
+        render_mode=3,
+    )
+    # Producer is library noise; the app name rides in Creator.
+    doc.set_metadata({"producer": "Haru Free PDF Library", "creator": "Genius Scan+"})
+    pdf = tmp_path / "geniusscan.pdf"
+    doc.save(str(pdf))
+    doc.close()
+
+    origin = ocr_layer_origin(pdf)
+
+    assert isinstance(origin, LayerOrigin)
+    assert origin.origin == "suspected_foreign"
+    # Known label, stable across "Genius Scan"/"genius scan+"/"geniusscan".
+    assert origin.source == "GeniusScan"
+    assert origin.token == "foreign/GeniusScan"
+
+
+def test_known_producers_file_loads_one_entry_per_line() -> None:
+    """The list is a plain JSONL file shipped next to the module."""
+    from nc_ocr_flow.provenance import KNOWN_PRODUCERS
+
+    assert KNOWN_PRODUCERS, "the list is not empty"
+    entries = dict(KNOWN_PRODUCERS)
+    assert entries["genius scan"] == "GeniusScan"
+    assert all(label and match for match, label in KNOWN_PRODUCERS)

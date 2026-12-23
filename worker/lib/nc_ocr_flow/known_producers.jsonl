@@ -1,0 +1,20 @@
+# Known foreign OCR producers: one JSON object per line.
+# `match` is matched case-insensitively as a substring of the PDF's
+# Producer or Creator metadata; the longest match wins. `label` is the
+# stable display name used in the ledger, the token, and the panel facet.
+# Unknown producers keep their raw metadata string and fall back to
+# "Unknown producer" in the panel.
+{"match": "genius scan", "label": "GeniusScan"}
+{"match": "geniusscan", "label": "GeniusScan"}
+{"match": "abbyy finereader", "label": "ABBYY FineReader"}
+{"match": "abbyy", "label": "ABBYY"}
+{"match": "finereader", "label": "ABBYY FineReader"}
+{"match": "tesseract", "label": "Tesseract"}
+{"match": "ocrmypdf", "label": "OCRmyPDF"}
+{"match": "adobe scan", "label": "Adobe Scan"}
+{"match": "camscanner", "label": "CamScanner"}
+{"match": "office lens", "label": "Microsoft Office Lens"}
+{"match": "scannable", "label": "Scannable"}
+{"match": "scansnap", "label": "ScanSnap"}
+{"match": "google drive", "label": "Google Drive"}
+{"match": "clearscan", "label": "ClearScan"}

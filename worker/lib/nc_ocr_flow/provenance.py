@@ -62,6 +62,44 @@ OCR_TOOL_MARKERS: tuple[str, ...] = (
 #: the text-density guard the classifier used before this module existed.
 MIN_TEXT_CHARS_PER_PAGE = 25
 
+
+def _load_known_producers() -> tuple[tuple[str, str], ...]:
+    import json
+
+    path = Path(__file__).with_name("known_producers.jsonl")
+    try:
+        entries: list[tuple[str, str]] = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            item = json.loads(line)
+            match = str(item["match"]).strip().lower()
+            label = str(item["label"]).strip()
+            if match and label:
+                entries.append((match, label))
+        return tuple(sorted(entries, key=lambda pair: -len(pair[0])))
+    except Exception as exc:  # pragma: no cover - the file ships with the app
+        log.warning("provenance: cannot read %s (%s); no known producers", path, exc)
+        return ()
+
+
+#: Known foreign OCR producers, loaded from a plain JSONL file shipped next
+#: to this module. ``match`` is a case-insensitive substring of Producer or
+#: Creator; ``label`` is the stable display name used in the ledger, the
+#: token, and the panel facet. Unknown producers keep their raw metadata
+#: string. Longest match wins, so "abbyy finereader" beats "abbyy".
+KNOWN_PRODUCERS: tuple[tuple[str, str], ...] = _load_known_producers()
+
+
+def _resolve_known_label(producer: str, creator: str) -> str | None:
+    haystack = f"{producer}\n{creator}".lower()
+    for match, label in KNOWN_PRODUCERS:
+        if match in haystack:
+            return label
+    return None
+
+
 #: Outcome codes this module can produce (the app's closed vocabulary).
 CODE_NEEDS_OCR = "needs_ocr"
 CODE_SKIP_TEXT_NATIVE = "skip_text_native"
@@ -362,11 +400,12 @@ def ocr_layer_origin(path: str | Path) -> LayerOrigin:
         invisible_foreign = any(_text_is_invisible_under_image(page) for page in iter(doc))
         if marker_hit is not None or invisible_foreign:
             raw_source = producer or creator or "unknown"
-            source = raw_source.replace(" ", "-")[:80]
+            known = _resolve_known_label(producer, creator)
+            source = known if known is not None else raw_source
             return LayerOrigin(
                 origin="suspected_foreign",
-                token=f"foreign/{source}",
-                source=raw_source,
+                token=f"foreign/{source.replace(' ', '-')[:80]}",
+                source=source,
             )
 
         pages = max(1, doc.page_count)
