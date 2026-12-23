@@ -99,6 +99,7 @@ def _resolve_known_label(producer: str, creator: str) -> str | None:
             return label
     return None
 
+
 #: Outcome codes this module can produce (the app's closed vocabulary).
 CODE_NEEDS_OCR = "needs_ocr"
 CODE_SKIP_TEXT_NATIVE = "skip_text_native"
