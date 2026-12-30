@@ -265,4 +265,107 @@ class MineForeignFacetsTest extends TestCase
 		$this->assertSame(3, $result['facets']['reason']['skip_ocred_by_suspected_foreign']);
 		$this->assertSame(3, $result['facets']['foreign']['genius-scan']['count']);
 	}
+
+	public function testFilterBulkRetryClassifiesTheLedgerOnceForAllIds(): void
+	{
+		$outcomes = $this->outcomesWithAttention();
+		$outcomes->ledger = [
+			$this->foreignRow(1, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1003),
+			$this->foreignRow(2, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1002),
+			$this->foreignRow(3, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1001),
+		];
+		$mine = new Mine($this->attentionWith(), $outcomes);
+
+		$result = $mine->retryFiltered('alice', 'skip_ocred_by_suspected_foreign', 'Genius Scan');
+
+		$this->assertSame([1, 2, 3], $result['accepted_ids']);
+		$this->assertSame(1, count($outcomes->ledgerCalls), 'one classified() pass for the whole batch, not one per id');
+	}
+
+	public function testSameNumericIdInBothNamespacesRetriesBothRows(): void
+	{
+		$timeoutJob = new Job();
+		$timeoutJob->setId(100);
+		$timeoutJob->setPath('/alice/files/timeout.pdf');
+		$timeoutJob->setReasonCode('error_provider_timed_out');
+		$timeoutJob->setFileId(9001);
+
+		$jobs = $this->createMock(JobStore::class);
+		$jobs->method('getById')->willReturnCallback(
+			static fn (int $id): ?Job => $id === 100 ? $timeoutJob : null,
+		);
+
+		$outcomes = $this->outcomesWithAttention();
+		$outcomes->ledger = [
+			$this->foreignRow(100, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1010),
+		];
+		$attention = $this->attentionWith($jobs);
+		$attention->rows = [$this->jobRow(100, 'error_provider_timed_out', 1020)];
+		$mine = new Mine($attention, $outcomes);
+
+		$result = $mine->retry('alice', [
+			['id' => 100, 'origin' => 'job'],
+			['id' => 100, 'origin' => 'ledger'],
+		]);
+
+		$this->assertSame(2, $result['retried'], 'both namespace rows retry; neither is dropped by the id collision');
+	}
+
+	public function testFileOriginIdRefusesWithoutTouchingTheJobTable(): void
+	{
+		$timeoutJob = new Job();
+		$timeoutJob->setId(55);
+		$timeoutJob->setPath('/alice/files/timeout.pdf');
+		$timeoutJob->setReasonCode('error_provider_timed_out');
+		$timeoutJob->setFileId(55);
+
+		$lookedUp = [];
+		$jobs = $this->createMock(JobStore::class);
+		$jobs->method('getById')->willReturnCallback(static function (int $id) use ($timeoutJob, &$lookedUp): ?Job {
+			$lookedUp[] = $id;
+			return $id === 55 ? $timeoutJob : null;
+		});
+
+		$mine = new Mine($this->attentionWith($jobs), $this->outcomesWithAttention());
+
+		$result = $mine->retry('alice', [['id' => 55, 'origin' => 'file']]);
+
+		$this->assertSame([], $result['accepted_ids']);
+		$this->assertSame([55], $result['refused_ids']);
+		$this->assertNotContains(55, $lookedUp, 'a file-origin id must never reach the job table');
+	}
+
+	public function testFilteredTotalIsTheWorldCountNotThePageWindow(): void
+	{
+		$outcomes = $this->outcomesWithAttention();
+		$outcomes->ledger = [];
+		for ($i = 1; $i <= 3; $i++) {
+			$outcomes->ledger[] = $this->foreignRow($i, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1000 + $i);
+		}
+		$mine = new Mine($this->attentionWith(), $outcomes);
+
+		$result = $mine->list('alice', 2, 0, null, null, 'skip_ocred_by_suspected_foreign');
+
+		$this->assertSame(3, $result['total']);
+		$this->assertCount(2, $result['rows']);
+	}
+
+	public function testFilterBulkRetryResolvesEveryMatchingIdBeyondTheHorizon(): void
+	{
+		$outcomes = $this->outcomesWithAttention();
+		$outcomes->ledger = [];
+		for ($i = 1; $i <= 3; $i++) {
+			$outcomes->ledger[] = $this->foreignRow($i, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1000 + $i);
+		}
+		$mine = new SmallHorizonMine($this->attentionWith(), $outcomes);
+
+		$result = $mine->retryFiltered('alice', 'skip_ocred_by_suspected_foreign', 'Genius Scan');
+
+		$this->assertSame([1, 2, 3], $result['accepted_ids'], 'paging must reach every matching id, not just the first page');
+	}
+}
+
+class SmallHorizonMine extends Mine
+{
+	protected const MAX_ROWS = 2;
 }

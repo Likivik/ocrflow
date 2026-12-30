@@ -37,7 +37,7 @@ use Psr\Log\LoggerInterface;
 class Mine
 {
 	/** Never build more rows than this for one user in one request. */
-	private const MAX_ROWS = 200;
+	protected const MAX_ROWS = 200;
 
 	/** The caller's file was moved to their trash bin. */
 	public const DELETE_DONE = 'deleted';
@@ -96,7 +96,7 @@ class Mine
 		// return, so a page-sized span made the chips undercount (the tab
 		// said 50 while the ledger held 71). MAX_ROWS stays the horizon for
 		// both the paging and the counting, so they describe one world.
-		$span = self::MAX_ROWS;
+		$span = max(static::MAX_ROWS, $offset + $limit);
 
 		$jobRows = [];
 		// The tabs slice the job side by verdict: damaged = the permanent
@@ -143,7 +143,7 @@ class Mine
 		}
 
 		$redoRows = [];
-		$redoResult = $this->outcomes->list('redo', $span, 0, null, $prefix, $search);
+		$redoResult = $this->outcomes->list('redo', $span, 0, null, $prefix, $search, $foreignSource);
 		foreach ($redoResult['rows'] as $row) {
 			$origin = is_string($row['origin'] ?? null) ? $row['origin'] : 'ledger';
 			// A stashed result is a decision (apply / discard), not a retry:
@@ -158,8 +158,17 @@ class Mine
 		$filtering = ($reason !== null && $reason !== '') || ($foreignSource !== null && $foreignSource !== '');
 		$jobRows = self::filterRows($jobRows, $reason, $foreignSource);
 		$redoRows = self::filterRows($redoRows, $reason, $foreignSource);
+		// The redo side's filtered total is pushed into its own query, so
+		// it counts the matching world, not this span. The rows call above
+		// deliberately passes NO code filter: its rows feed the facets,
+		// which must show every code's distribution, not just the active
+		// filter. So the world total comes from a total-only call with the
+		// reason and foreign filters both pushed down. The job side has no
+		// same pushdown yet: its span count stands in until then.
 		$jobTotal = $filtering ? count($jobRows) : (int) $jobResult['total'] + $emptyTotal;
-		$redoTotal = $filtering ? count($redoRows) : (int) $redoResult['total'];
+		$redoTotal = $filtering
+			? (int) $this->outcomes->list('redo', 1, 0, $reason, $prefix, $search, $foreignSource)['total']
+			: (int) $redoResult['total'];
 
 		// The four tab totals are world counts from their own queries; the
 		// actionable job total excludes the zero-byte disk rows, so the Empty
@@ -299,21 +308,33 @@ class Mine
 				$id = (int) $raw['id'];
 				$origin = isset($raw['origin']) && is_string($raw['origin']) && $raw['origin'] !== '' ? $raw['origin'] : null;
 				if ($id > 0) {
-					$unique[$id] = $origin;
+					$unique[($origin ?? '') . ':' . $id] = [$id, $origin];
 				}
 				continue;
 			}
 			if (is_numeric($raw)) {
 				$id = (int) $raw;
 				if ($id > 0) {
-					$unique[$id] = null;
+					$unique[':' . $id] = [$id, null];
 				}
 			}
 		}
 		ksort($unique);
 
+		// One classified() pass answers every Decide id: a per-id lookup
+		// re-scanned the whole ledger once per row (71 ids = 71 full scans).
+		$decideIds = [];
+		foreach ($unique as [$id, $origin]) {
+			if ($origin === 'ledger' || $origin === 'stash') {
+				$decideIds[$id] = true;
+			}
+		}
+		$decideOutcomes = $decideIds !== []
+			? $this->outcomes->retryRedoRows(array_keys($decideIds), $prefix)
+			: [];
+
 		$index = 0;
-		foreach ($unique as $id => $origin) {
+		foreach ($unique as [$id, $origin]) {
 			// The cap is the ONE attention retry cap, counted in attempts:
 			// a pasted list cannot spend more than a "retry all" click.
 			if ($index >= $result['cap']) {
@@ -329,9 +350,14 @@ class Mine
 			// the 2026-12-29 refusal (an unretryable photo job shadowed a
 			// retryable foreign row).
 			if ($origin === 'ledger' || $origin === 'stash') {
-				$outcome = $this->outcomes->retryRedoRow($id, $prefix);
+				$outcome = $decideOutcomes[$id] ?? Attention::RETRY_MISSING;
 			} elseif ($origin === 'job') {
 				$outcome = $this->attention->retryOwned($id, $prefix);
+			} elseif ($origin === 'file') {
+				// A zero-byte disk row names a file that never queued; its id is a
+				// file id, and the job-table guess can retry an unrelated job whose
+				// numeric id happens to match. Nothing to retry: refuse.
+				$outcome = Attention::RETRY_REFUSED;
 			} else {
 				$outcome = $this->attention->retryOwned($id, $prefix);
 				if ($outcome === Attention::RETRY_MISSING) {
@@ -552,19 +578,26 @@ class Mine
 	 */
 	public function idsForFilter(string $uid, ?string $reason, ?string $foreignSource): array
 	{
-		$result = $this->list($uid, self::MAX_ROWS, 0, null, null, $reason, $foreignSource);
 		$ids = [];
 		$seen = [];
-		foreach ($result['rows'] as $row) {
-			$id = (int) ($row['id'] ?? 0);
-			if ($id <= 0 || isset($seen[$id])) {
-				continue;
+		$offset = 0;
+		while (true) {
+			$result = $this->list($uid, static::MAX_ROWS, $offset, null, null, $reason, $foreignSource);
+			foreach ($result['rows'] as $row) {
+				$id = (int) ($row['id'] ?? 0);
+				$origin = is_string($row['origin'] ?? null) ? $row['origin'] : '';
+				if ($id <= 0 || isset($seen[$origin . ':' . $id])) {
+					continue;
+				}
+				$seen[$origin . ':' . $id] = true;
+				$ids[] = ['id' => $id, 'origin' => $origin];
 			}
-			$seen[$id] = true;
-			// The origin tag routes each id to its own namespace on retry:
-			// the job and Decide id spaces are both numeric and a bare id is
-			// a guess that an unrelated row can answer first.
-			$ids[] = ['id' => $id, 'origin' => is_string($row['origin'] ?? null) ? $row['origin'] : ''];
+			$offset += static::MAX_ROWS;
+			if (count($result['rows']) < static::MAX_ROWS || $offset >= (int) $result['total'] + static::MAX_ROWS) {
+				// Page drained (or the pager cannot trust its own total across
+				// merged sides): stop rather than loop on a full page forever.
+				break;
+			}
 		}
 		return $ids;
 	}

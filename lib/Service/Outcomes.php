@@ -62,6 +62,15 @@ class Outcomes
 	/** Config key: what one thousand re-OCR'd pages cost, for the honest estimate. */
 	public const PRICE_PER_1000_KEY = 'redo_cost_per_1000_pages';
 
+	/**
+	 * The ledger read once per request: classified() is called for the
+	 * listing and again for a batch retry in the same request, and both
+	 * describe the same snapshot. Null until the first read.
+	 *
+	 * @var list<array<string, mixed>>|null
+	 */
+	private ?array $ledgerSnapshot = null;
+
 	public function __construct(
 		private Attention $attention,
 		private RetryPolicy $retryPolicy,
@@ -87,7 +96,7 @@ class Outcomes
 	 * @param list<string> $ids file ids (the redo selection)
 	 * @return array{rows: list<array<string, mixed>>, total: int, cap: int}
 	 */
-	public function list(string $verdict, int $limit, int $offset = 0, ?string $code = null, ?string $pathPrefix = null, ?string $search = null): array
+	public function list(string $verdict, int $limit, int $offset = 0, ?string $code = null, ?string $pathPrefix = null, ?string $search = null, ?string $foreignSource = null): array
 	{
 		if (!in_array($verdict, self::TABS, true)) {
 			return ['rows' => [], 'total' => 0, 'cap' => $this->attention->cap()];
@@ -104,7 +113,7 @@ class Outcomes
 			return $result;
 		}
 
-		$rows = $this->classified($verdict, $code, $pathPrefix, $search);
+		$rows = $this->classified($verdict, $code, $pathPrefix, $search, $foreignSource);
 		$total = count($rows);
 		if ($offset >= $total || $limit <= 0) {
 			return ['rows' => [], 'total' => $total, 'cap' => $this->attention->cap()];
@@ -211,6 +220,51 @@ class Outcomes
 			return Attention::RETRY_DONE;
 		}
 		return Attention::RETRY_MISSING;
+	}
+
+	/**
+	 * Retry MANY Decide rows for one owner in ONE classified() pass.
+	 *
+	 * Same per-row rules as retryRedoRow(): ownership is re-checked against
+	 * $pathPrefix, stashed results are refused (they must be applied or
+	 * discarded, not re-billed), and only redo rows retry. The answer maps
+	 * each requested id to its Attention outcome constant, so the caller can
+	 * report per id without guessing. Ids not found in the redo rows map to
+	 * RETRY_MISSING.
+	 *
+	 * @param list<int> $rowIds
+	 * @return array<int, string> row id => Attention::RETRY_* constant
+	 */
+	public function retryRedoRows(array $rowIds, string $pathPrefix): array
+	{
+		$wanted = [];
+		foreach ($rowIds as $raw) {
+			if (is_int($raw) && $raw > 0) {
+				$wanted[$raw] = true;
+			}
+		}
+		$out = array_fill_keys(array_keys($wanted), Attention::RETRY_MISSING);
+		foreach ($this->classified(RetryPolicy::VERDICT_REDO) as $row) {
+			$id = (int) ($row['id'] ?? 0);
+			if (!isset($wanted[$id])) {
+				continue;
+			}
+			if (!UserScope::owns((string) ($row['path'] ?? ''), $pathPrefix)) {
+				$out[$id] = Attention::RETRY_REFUSED;
+				continue;
+			}
+			if (($row['origin'] ?? '') === 'stash') {
+				$out[$id] = Attention::RETRY_REFUSED;
+				continue;
+			}
+			if ($this->retryPolicy->verdict((string) ($row['code'] ?? '')) !== RetryPolicy::VERDICT_REDO) {
+				$out[$id] = Attention::RETRY_REFUSED;
+				continue;
+			}
+			$this->attention->retryByFileId((int) $row['file_id'], (string) $row['path'], 'mine');
+			$out[$id] = Attention::RETRY_DONE;
+		}
+		return $out;
 	}
 
 	/**
@@ -327,9 +381,9 @@ class Outcomes
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	private function classified(string $verdict, ?string $code = null, ?string $pathPrefix = null, ?string $search = null): array
+	private function classified(string $verdict, ?string $code = null, ?string $pathPrefix = null, ?string $search = null, ?string $foreignSource = null): array
 	{
-		$ledgerRows = $this->fetchLedgerRows();
+		$ledgerRows = $this->ledgerSnapshot ??= $this->fetchLedgerRows();
 
 		$paths = [];
 		foreach ($ledgerRows as $row) {
@@ -363,6 +417,18 @@ class Outcomes
 			$rows = array_values(array_filter(
 				$rows,
 				static fn (array $row): bool => str_contains((string) ($row['path'] ?? ''), $search),
+			));
+		}
+
+		if ($foreignSource !== null && $foreignSource !== '') {
+			// Same normalization the Mine filter uses, so the filter's world
+			// count and the chips agree on what "Genius Scan" means.
+			$want = Ledger::foreignKey($foreignSource);
+			$rows = array_values(array_filter(
+				$rows,
+				static fn (array $row): bool => Ledger::foreignKey(
+					isset($row['foreign_source']) && is_string($row['foreign_source']) ? $row['foreign_source'] : null,
+				) === $want,
 			));
 		}
 
