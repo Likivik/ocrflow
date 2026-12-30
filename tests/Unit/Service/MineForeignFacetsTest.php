@@ -190,4 +190,79 @@ class MineForeignFacetsTest extends TestCase
 		$this->assertSame([100], $result['accepted_ids'], 'a retryable Decide row is accepted per id');
 		$this->assertSame([], $result['refused_ids']);
 	}
+
+	public function testFilterBulkRetryIsNotConfusedByAJobIdCollision(): void
+	{
+		// Live regression (2026-12-29): a Decide row with id 7827 was refused
+		// because an UNRELATED job 7827 (a photo skip, unretryable) answered
+		// the job-namespace lookup first. Ids from the listing must resolve
+		// in their own namespace, not the first numeric match.
+		$photoJob = new Job();
+		$photoJob->setId(100);
+		$photoJob->setPath('/alice/files/photo.pdf');
+		$photoJob->setReasonCode('skip_classifier_says_photo');
+		$photoJob->setFileId(100);
+
+		$jobs = $this->createMock(JobStore::class);
+		$jobs->method('getById')->willReturnCallback(
+			static fn (int $id): ?Job => $id === 100 ? $photoJob : null,
+		);
+
+		$outcomes = $this->outcomesWithAttention();
+		$outcomes->ledger = [
+			$this->foreignRow(100, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1010),
+		];
+		$mine = new Mine($this->attentionWith($jobs), $outcomes);
+
+		$result = $mine->retryFiltered('alice', 'skip_ocred_by_suspected_foreign', 'Genius Scan');
+
+		$this->assertSame([100], $result['accepted_ids'], 'the Decide row 100 is retried as itself');
+		$this->assertSame([], $result['refused_ids'], 'the unrelated photo job must not answer for it');
+	}
+
+	public function testTaggedLedgerIdSkipsTheJobNamespace(): void
+	{
+		$photoJob = new Job();
+		$photoJob->setId(100);
+		$photoJob->setPath('/alice/files/photo.pdf');
+		$photoJob->setReasonCode('skip_classifier_says_photo');
+		$photoJob->setFileId(100);
+
+		$jobs = $this->createMock(JobStore::class);
+		$jobs->method('getById')->willReturnCallback(
+			static fn (int $id): ?Job => $id === 100 ? $photoJob : null,
+		);
+
+		$outcomes = $this->outcomesWithAttention();
+		$outcomes->ledger = [
+			$this->foreignRow(100, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1010),
+		];
+		$mine = new Mine($this->attentionWith($jobs), $outcomes);
+
+		$result = $mine->retry('alice', [['id' => 100, 'origin' => 'ledger']]);
+
+		$this->assertSame([100], $result['accepted_ids']);
+		$this->assertSame([], $result['refused_ids']);
+	}
+
+	public function testFilteredTotalsAndFacetsCountBeyondThePageLimit(): void
+	{
+		// Live regression (2026-12-29): the foreign tab said 50 while the
+		// ledger held 71 — the facet and the filtered total were counted over
+		// the page window, not the matching world.
+		$outcomes = $this->outcomesWithAttention();
+		$outcomes->ledger = [
+			$this->foreignRow(1, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1003),
+			$this->foreignRow(2, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1002),
+			$this->foreignRow(3, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1001),
+		];
+		$mine = new Mine($this->attentionWith(), $outcomes);
+
+		$result = $mine->list('alice', 2, 0, null, null, 'skip_ocred_by_suspected_foreign');
+
+		$this->assertCount(2, $result['rows'], 'the page still slices to the limit');
+		$this->assertSame(3, $result['total'], 'the total counts every matching row');
+		$this->assertSame(3, $result['facets']['reason']['skip_ocred_by_suspected_foreign']);
+		$this->assertSame(3, $result['facets']['foreign']['genius-scan']['count']);
+	}
 }

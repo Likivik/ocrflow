@@ -942,11 +942,14 @@ export default {
 		},
 		async retry(row) {
 			this.retrying = this.rowKey(row)
-			await this.requestRetry([row.id])
+			// The origin tag routes the id to its own table: job ids and
+			// Decide row ids share the numeric space, and a bare id let an
+			// unrelated job answer the retry for a Decide row.
+			await this.requestRetry([{ id: row.id, origin: row.origin }])
 			this.retrying = ''
 		},
 		async bulkRetry() {
-			const ids = this.selectedRows.filter((row) => row.retryable).map((row) => row.id)
+			const ids = this.selectedRows.filter((row) => row.retryable).map((row) => ({ id: row.id, origin: row.origin }))
 			if (!ids.length) {
 				return
 			}
