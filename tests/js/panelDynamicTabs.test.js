@@ -5,7 +5,7 @@
 //          reason:  { [canonical_code]: count },
 //          foreign: { [normalized_key]: { label, count } } } }
 //   GET  mine -> optional query params reason, foreign_source, q
-//   POST mine/retry -> { ids: [...] } OR { filter: { reason, foreign_source, q? } }
+//   POST mine/retry -> { ids: [{id, origin}] } OR { filter: { reason, foreign_source, q? } }
 //
 // These specs drive the real Panel.vue (compiled by tests/js/utils/loadPanel.js).
 
@@ -306,5 +306,47 @@ describe('drained active tab', () => {
 			mineTotal: 0,
 		}))
 		expect(html).toContain('Nothing left in this group.')
+	})
+})
+
+describe('retry payloads carry the row origin', () => {
+	it('per-row retry sends a tagged {id, origin}, not a bare id', async () => {
+		const calls = installApi({
+			list: { rows: [row(7827, { origin: 'ledger' })], total: 1, facets },
+		})
+		const vm = makeVm(panel, baseState({
+			mineRows: [row(7827, { origin: 'ledger' })],
+		}))
+		vm.loadMine = async () => {}
+		vm.refresh = async () => {}
+
+		await vm.retry(vm.mineRows[0])
+		const req = calls.find((call) => call.method === 'post' && call.url.endsWith('/mine/retry'))
+		expect(req.body).toEqual({ ids: [{ id: 7827, origin: 'ledger' }] })
+	})
+
+	it('bulk retry maps every selected row to a tagged {id, origin}', async () => {
+		const calls = installApi({
+			list: {
+				rows: [row(1, { origin: 'ledger' }), row(2, { origin: 'job' })],
+				total: 2,
+				facets,
+			},
+		})
+		const vm = makeVm(panel, baseState({
+			mineRows: [row(1, { origin: 'ledger' }), row(2, { origin: 'job' })],
+			selected: ['ledger-1', 'job-2'],
+		}))
+		vm.loadMine = async () => {}
+		vm.refresh = async () => {}
+
+		await vm.bulkRetry()
+		const req = calls.find((call) => call.method === 'post' && call.url.endsWith('/mine/retry'))
+		expect(req.body).toEqual({
+			ids: [
+				{ id: 1, origin: 'ledger' },
+				{ id: 2, origin: 'job' },
+			],
+		})
 	})
 })

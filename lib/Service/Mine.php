@@ -90,7 +90,13 @@ class Mine
 		// Each side is asked for enough rows to page the merged list; the
 		// global top (offset+limit) cannot contain a row outside a side's own
 		// top (offset+limit), so this is exact, not a guess.
-		$span = min($limit + $offset, self::MAX_ROWS);
+		//
+		// The span is the FULL listing horizon, not just this page: the
+		// facets and the filtered totals are counted over what the sides
+		// return, so a page-sized span made the chips undercount (the tab
+		// said 50 while the ledger held 71). MAX_ROWS stays the horizon for
+		// both the paging and the counting, so they describe one world.
+		$span = self::MAX_ROWS;
 
 		$jobRows = [];
 		// The tabs slice the job side by verdict: damaged = the permanent
@@ -282,28 +288,56 @@ class Mine
 		}
 
 		// One id, one attempt, in a stable order: a request naming the same
-		// id five times must not spend five times.
+		// id five times must not spend five times. An entry may be a bare id
+		// (legacy: the namespace is guessed) or a tagged {id, origin} from
+		// the listing — the tag routes the id to its own namespace, because
+		// job ids and Decide row ids share the same numeric space and the
+		// bare-id guess resolves whichever exists first.
 		$unique = [];
 		foreach ($ids as $raw) {
+			if (is_array($raw) && is_numeric($raw['id'] ?? null)) {
+				$id = (int) $raw['id'];
+				$origin = isset($raw['origin']) && is_string($raw['origin']) && $raw['origin'] !== '' ? $raw['origin'] : null;
+				if ($id > 0) {
+					$unique[$id] = $origin;
+				}
+				continue;
+			}
 			if (is_numeric($raw)) {
-				$unique[(int) $raw] = true;
+				$id = (int) $raw;
+				if ($id > 0) {
+					$unique[$id] = null;
+				}
 			}
 		}
-		$wanted = array_keys($unique);
-		sort($wanted);
+		ksort($unique);
 
-		foreach ($wanted as $index => $id) {
+		$index = 0;
+		foreach ($unique as $id => $origin) {
 			// The cap is the ONE attention retry cap, counted in attempts:
 			// a pasted list cannot spend more than a "retry all" click.
 			if ($index >= $result['cap']) {
 				$result['refused']++;
 				$result['refused_ids'][] = $id;
+				$index++;
 				continue;
 			}
-			$outcome = $this->attention->retryOwned($id, $prefix);
-			if ($outcome === Attention::RETRY_MISSING) {
-				// Not a job id: a Decide row names a file, not a job.
+			$index++;
+			// A tagged origin routes the id to its own table: the job
+			// namespace and the Decide namespace both count from one, so a
+			// bare id can name either and the wrong one answering first is
+			// the 2026-12-29 refusal (an unretryable photo job shadowed a
+			// retryable foreign row).
+			if ($origin === 'ledger' || $origin === 'stash') {
 				$outcome = $this->outcomes->retryRedoRow($id, $prefix);
+			} elseif ($origin === 'job') {
+				$outcome = $this->attention->retryOwned($id, $prefix);
+			} else {
+				$outcome = $this->attention->retryOwned($id, $prefix);
+				if ($outcome === Attention::RETRY_MISSING) {
+					// Not a job id: a Decide row names a file, not a job.
+					$outcome = $this->outcomes->retryRedoRow($id, $prefix);
+				}
 			}
 			if ($outcome === Attention::RETRY_DONE) {
 				$result['retried']++;
@@ -520,10 +554,19 @@ class Mine
 	{
 		$result = $this->list($uid, self::MAX_ROWS, 0, null, null, $reason, $foreignSource);
 		$ids = [];
+		$seen = [];
 		foreach ($result['rows'] as $row) {
-			$ids[] = (int) ($row['id'] ?? 0);
+			$id = (int) ($row['id'] ?? 0);
+			if ($id <= 0 || isset($seen[$id])) {
+				continue;
+			}
+			$seen[$id] = true;
+			// The origin tag routes each id to its own namespace on retry:
+			// the job and Decide id spaces are both numeric and a bare id is
+			// a guess that an unrelated row can answer first.
+			$ids[] = ['id' => $id, 'origin' => is_string($row['origin'] ?? null) ? $row['origin'] : ''];
 		}
-		return array_values(array_unique(array_filter($ids, static fn (int $id): bool => $id > 0)));
+		return $ids;
 	}
 
 	/**
