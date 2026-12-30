@@ -310,4 +310,28 @@ class MineForeignFacetsTest extends TestCase
 
 		$this->assertSame(2, $result['retried'], 'both namespace rows retry; neither is dropped by the id collision');
 	}
+
+	public function testFileOriginIdRefusesWithoutTouchingTheJobTable(): void
+	{
+		$timeoutJob = new Job();
+		$timeoutJob->setId(55);
+		$timeoutJob->setPath('/alice/files/timeout.pdf');
+		$timeoutJob->setReasonCode('error_provider_timed_out');
+		$timeoutJob->setFileId(55);
+
+		$lookedUp = [];
+		$jobs = $this->createMock(JobStore::class);
+		$jobs->method('getById')->willReturnCallback(static function (int $id) use ($timeoutJob, &$lookedUp): ?Job {
+			$lookedUp[] = $id;
+			return $id === 55 ? $timeoutJob : null;
+		});
+
+		$mine = new Mine($this->attentionWith($jobs), $this->outcomesWithAttention());
+
+		$result = $mine->retry('alice', [['id' => 55, 'origin' => 'file']]);
+
+		$this->assertSame([], $result['accepted_ids']);
+		$this->assertSame([55], $result['refused_ids']);
+		$this->assertNotContains(55, $lookedUp, 'a file-origin id must never reach the job table');
+	}
 }

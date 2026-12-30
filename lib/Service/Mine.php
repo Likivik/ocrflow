@@ -344,6 +344,11 @@ class Mine
 				$outcome = $decideOutcomes[$id] ?? Attention::RETRY_MISSING;
 			} elseif ($origin === 'job') {
 				$outcome = $this->attention->retryOwned($id, $prefix);
+			} elseif ($origin === 'file') {
+				// A zero-byte disk row names a file that never queued; its id is a
+				// file id, and the job-table guess can retry an unrelated job whose
+				// numeric id happens to match. Nothing to retry: refuse.
+				$outcome = Attention::RETRY_REFUSED;
 			} else {
 				$outcome = $this->attention->retryOwned($id, $prefix);
 				if ($outcome === Attention::RETRY_MISSING) {
