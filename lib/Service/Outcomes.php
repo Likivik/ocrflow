@@ -96,7 +96,7 @@ class Outcomes
 	 * @param list<string> $ids file ids (the redo selection)
 	 * @return array{rows: list<array<string, mixed>>, total: int, cap: int}
 	 */
-	public function list(string $verdict, int $limit, int $offset = 0, ?string $code = null, ?string $pathPrefix = null, ?string $search = null): array
+	public function list(string $verdict, int $limit, int $offset = 0, ?string $code = null, ?string $pathPrefix = null, ?string $search = null, ?string $foreignSource = null): array
 	{
 		if (!in_array($verdict, self::TABS, true)) {
 			return ['rows' => [], 'total' => 0, 'cap' => $this->attention->cap()];
@@ -113,7 +113,7 @@ class Outcomes
 			return $result;
 		}
 
-		$rows = $this->classified($verdict, $code, $pathPrefix, $search);
+		$rows = $this->classified($verdict, $code, $pathPrefix, $search, $foreignSource);
 		$total = count($rows);
 		if ($offset >= $total || $limit <= 0) {
 			return ['rows' => [], 'total' => $total, 'cap' => $this->attention->cap()];
@@ -381,7 +381,7 @@ class Outcomes
 	 *
 	 * @return list<array<string, mixed>>
 	 */
-	private function classified(string $verdict, ?string $code = null, ?string $pathPrefix = null, ?string $search = null): array
+	private function classified(string $verdict, ?string $code = null, ?string $pathPrefix = null, ?string $search = null, ?string $foreignSource = null): array
 	{
 		$ledgerRows = $this->ledgerSnapshot ??= $this->fetchLedgerRows();
 
@@ -417,6 +417,18 @@ class Outcomes
 			$rows = array_values(array_filter(
 				$rows,
 				static fn (array $row): bool => str_contains((string) ($row['path'] ?? ''), $search),
+			));
+		}
+
+		if ($foreignSource !== null && $foreignSource !== '') {
+			// Same normalization the Mine filter uses, so the filter's world
+			// count and the chips agree on what "Genius Scan" means.
+			$want = Ledger::foreignKey($foreignSource);
+			$rows = array_values(array_filter(
+				$rows,
+				static fn (array $row): bool => Ledger::foreignKey(
+					isset($row['foreign_source']) && is_string($row['foreign_source']) ? $row['foreign_source'] : null,
+				) === $want,
 			));
 		}
 

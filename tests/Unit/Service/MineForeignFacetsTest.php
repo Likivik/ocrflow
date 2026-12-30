@@ -334,4 +334,38 @@ class MineForeignFacetsTest extends TestCase
 		$this->assertSame([55], $result['refused_ids']);
 		$this->assertNotContains(55, $lookedUp, 'a file-origin id must never reach the job table');
 	}
+
+	public function testFilteredTotalIsTheWorldCountNotThePageWindow(): void
+	{
+		$outcomes = $this->outcomesWithAttention();
+		$outcomes->ledger = [];
+		for ($i = 1; $i <= 3; $i++) {
+			$outcomes->ledger[] = $this->foreignRow($i, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1000 + $i);
+		}
+		$mine = new Mine($this->attentionWith(), $outcomes);
+
+		$result = $mine->list('alice', 2, 0, null, null, 'skip_ocred_by_suspected_foreign');
+
+		$this->assertSame(3, $result['total']);
+		$this->assertCount(2, $result['rows']);
+	}
+
+	public function testFilterBulkRetryResolvesEveryMatchingIdBeyondTheHorizon(): void
+	{
+		$outcomes = $this->outcomesWithAttention();
+		$outcomes->ledger = [];
+		for ($i = 1; $i <= 3; $i++) {
+			$outcomes->ledger[] = $this->foreignRow($i, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1000 + $i);
+		}
+		$mine = new SmallHorizonMine($this->attentionWith(), $outcomes);
+
+		$result = $mine->retryFiltered('alice', 'skip_ocred_by_suspected_foreign', 'Genius Scan');
+
+		$this->assertSame([1, 2, 3], $result['accepted_ids'], 'paging must reach every matching id, not just the first page');
+	}
+}
+
+class SmallHorizonMine extends Mine
+{
+	protected const MAX_ROWS = 2;
 }
