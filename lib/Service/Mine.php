@@ -299,14 +299,14 @@ class Mine
 				$id = (int) $raw['id'];
 				$origin = isset($raw['origin']) && is_string($raw['origin']) && $raw['origin'] !== '' ? $raw['origin'] : null;
 				if ($id > 0) {
-					$unique[$id] = $origin;
+					$unique[($origin ?? '') . ':' . $id] = [$id, $origin];
 				}
 				continue;
 			}
 			if (is_numeric($raw)) {
 				$id = (int) $raw;
 				if ($id > 0) {
-					$unique[$id] = null;
+					$unique[':' . $id] = [$id, null];
 				}
 			}
 		}
@@ -315,7 +315,7 @@ class Mine
 		// One classified() pass answers every Decide id: a per-id lookup
 		// re-scanned the whole ledger once per row (71 ids = 71 full scans).
 		$decideIds = [];
-		foreach ($unique as $id => $origin) {
+		foreach ($unique as [$id, $origin]) {
 			if ($origin === 'ledger' || $origin === 'stash') {
 				$decideIds[$id] = true;
 			}
@@ -325,7 +325,7 @@ class Mine
 			: [];
 
 		$index = 0;
-		foreach ($unique as $id => $origin) {
+		foreach ($unique as [$id, $origin]) {
 			// The cap is the ONE attention retry cap, counted in attempts:
 			// a pasted list cannot spend more than a "retry all" click.
 			if ($index >= $result['cap']) {
@@ -569,14 +569,12 @@ class Mine
 		$seen = [];
 		foreach ($result['rows'] as $row) {
 			$id = (int) ($row['id'] ?? 0);
-			if ($id <= 0 || isset($seen[$id])) {
+			$origin = is_string($row['origin'] ?? null) ? $row['origin'] : '';
+			if ($id <= 0 || isset($seen[$origin . ':' . $id])) {
 				continue;
 			}
-			$seen[$id] = true;
-			// The origin tag routes each id to its own namespace on retry:
-			// the job and Decide id spaces are both numeric and a bare id is
-			// a guess that an unrelated row can answer first.
-			$ids[] = ['id' => $id, 'origin' => is_string($row['origin'] ?? null) ? $row['origin'] : ''];
+			$seen[$origin . ':' . $id] = true;
+			$ids[] = ['id' => $id, 'origin' => $origin];
 		}
 		return $ids;
 	}

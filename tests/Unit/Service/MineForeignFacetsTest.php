@@ -281,4 +281,33 @@ class MineForeignFacetsTest extends TestCase
 		$this->assertSame([1, 2, 3], $result['accepted_ids']);
 		$this->assertSame(1, count($outcomes->ledgerCalls), 'one classified() pass for the whole batch, not one per id');
 	}
+
+	public function testSameNumericIdInBothNamespacesRetriesBothRows(): void
+	{
+		$timeoutJob = new Job();
+		$timeoutJob->setId(100);
+		$timeoutJob->setPath('/alice/files/timeout.pdf');
+		$timeoutJob->setReasonCode('error_provider_timed_out');
+		$timeoutJob->setFileId(9001);
+
+		$jobs = $this->createMock(JobStore::class);
+		$jobs->method('getById')->willReturnCallback(
+			static fn (int $id): ?Job => $id === 100 ? $timeoutJob : null,
+		);
+
+		$outcomes = $this->outcomesWithAttention();
+		$outcomes->ledger = [
+			$this->foreignRow(100, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1010),
+		];
+		$attention = $this->attentionWith($jobs);
+		$attention->rows = [$this->jobRow(100, 'error_provider_timed_out', 1020)];
+		$mine = new Mine($attention, $outcomes);
+
+		$result = $mine->retry('alice', [
+			['id' => 100, 'origin' => 'job'],
+			['id' => 100, 'origin' => 'ledger'],
+		]);
+
+		$this->assertSame(2, $result['retried'], 'both namespace rows retry; neither is dropped by the id collision');
+	}
 }
