@@ -312,6 +312,18 @@ class Mine
 		}
 		ksort($unique);
 
+		// One classified() pass answers every Decide id: a per-id lookup
+		// re-scanned the whole ledger once per row (71 ids = 71 full scans).
+		$decideIds = [];
+		foreach ($unique as $id => $origin) {
+			if ($origin === 'ledger' || $origin === 'stash') {
+				$decideIds[$id] = true;
+			}
+		}
+		$decideOutcomes = $decideIds !== []
+			? $this->outcomes->retryRedoRows(array_keys($decideIds), $prefix)
+			: [];
+
 		$index = 0;
 		foreach ($unique as $id => $origin) {
 			// The cap is the ONE attention retry cap, counted in attempts:
@@ -329,7 +341,7 @@ class Mine
 			// the 2026-12-29 refusal (an unretryable photo job shadowed a
 			// retryable foreign row).
 			if ($origin === 'ledger' || $origin === 'stash') {
-				$outcome = $this->outcomes->retryRedoRow($id, $prefix);
+				$outcome = $decideOutcomes[$id] ?? Attention::RETRY_MISSING;
 			} elseif ($origin === 'job') {
 				$outcome = $this->attention->retryOwned($id, $prefix);
 			} else {

@@ -265,4 +265,20 @@ class MineForeignFacetsTest extends TestCase
 		$this->assertSame(3, $result['facets']['reason']['skip_ocred_by_suspected_foreign']);
 		$this->assertSame(3, $result['facets']['foreign']['genius-scan']['count']);
 	}
+
+	public function testFilterBulkRetryClassifiesTheLedgerOnceForAllIds(): void
+	{
+		$outcomes = $this->outcomesWithAttention();
+		$outcomes->ledger = [
+			$this->foreignRow(1, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1003),
+			$this->foreignRow(2, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1002),
+			$this->foreignRow(3, 'Genius Scan', 'skip_ocred_by_suspected_foreign', 1001),
+		];
+		$mine = new Mine($this->attentionWith(), $outcomes);
+
+		$result = $mine->retryFiltered('alice', 'skip_ocred_by_suspected_foreign', 'Genius Scan');
+
+		$this->assertSame([1, 2, 3], $result['accepted_ids']);
+		$this->assertSame(1, count($outcomes->ledgerCalls), 'one classified() pass for the whole batch, not one per id');
+	}
 }

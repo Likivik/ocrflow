@@ -62,6 +62,15 @@ class Outcomes
 	/** Config key: what one thousand re-OCR'd pages cost, for the honest estimate. */
 	public const PRICE_PER_1000_KEY = 'redo_cost_per_1000_pages';
 
+	/**
+	 * The ledger read once per request: classified() is called for the
+	 * listing and again for a batch retry in the same request, and both
+	 * describe the same snapshot. Null until the first read.
+	 *
+	 * @var list<array<string, mixed>>|null
+	 */
+	private ?array $ledgerSnapshot = null;
+
 	public function __construct(
 		private Attention $attention,
 		private RetryPolicy $retryPolicy,
@@ -214,6 +223,51 @@ class Outcomes
 	}
 
 	/**
+	 * Retry MANY Decide rows for one owner in ONE classified() pass.
+	 *
+	 * Same per-row rules as retryRedoRow(): ownership is re-checked against
+	 * $pathPrefix, stashed results are refused (they must be applied or
+	 * discarded, not re-billed), and only redo rows retry. The answer maps
+	 * each requested id to its Attention outcome constant, so the caller can
+	 * report per id without guessing. Ids not found in the redo rows map to
+	 * RETRY_MISSING.
+	 *
+	 * @param list<int> $rowIds
+	 * @return array<int, string> row id => Attention::RETRY_* constant
+	 */
+	public function retryRedoRows(array $rowIds, string $pathPrefix): array
+	{
+		$wanted = [];
+		foreach ($rowIds as $raw) {
+			if (is_int($raw) && $raw > 0) {
+				$wanted[$raw] = true;
+			}
+		}
+		$out = array_fill_keys(array_keys($wanted), Attention::RETRY_MISSING);
+		foreach ($this->classified(RetryPolicy::VERDICT_REDO) as $row) {
+			$id = (int) ($row['id'] ?? 0);
+			if (!isset($wanted[$id])) {
+				continue;
+			}
+			if (!UserScope::owns((string) ($row['path'] ?? ''), $pathPrefix)) {
+				$out[$id] = Attention::RETRY_REFUSED;
+				continue;
+			}
+			if (($row['origin'] ?? '') === 'stash') {
+				$out[$id] = Attention::RETRY_REFUSED;
+				continue;
+			}
+			if ($this->retryPolicy->verdict((string) ($row['code'] ?? '')) !== RetryPolicy::VERDICT_REDO) {
+				$out[$id] = Attention::RETRY_REFUSED;
+				continue;
+			}
+			$this->attention->retryByFileId((int) $row['file_id'], (string) $row['path'], 'mine');
+			$out[$id] = Attention::RETRY_DONE;
+		}
+		return $out;
+	}
+
+	/**
 	 * Apply a stashed pending result to its file. Refuses — with the
 	 * warning a human reads — when versioning is unavailable (the previous
 	 * content would be unrecoverable) or the file is gone.
@@ -329,7 +383,7 @@ class Outcomes
 	 */
 	private function classified(string $verdict, ?string $code = null, ?string $pathPrefix = null, ?string $search = null): array
 	{
-		$ledgerRows = $this->fetchLedgerRows();
+		$ledgerRows = $this->ledgerSnapshot ??= $this->fetchLedgerRows();
 
 		$paths = [];
 		foreach ($ledgerRows as $row) {
