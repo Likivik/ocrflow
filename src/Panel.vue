@@ -393,6 +393,17 @@ export default {
 	data() {
 		return {
 			pollTimer: null,
+			// One status poll at a time: a slow answer must not let the next
+			// interval tick (or a visibility catch-up) stack another request.
+			pollInFlight: false,
+			// The mine list has generations: every fresh load (tab, search,
+			// poll) starts a new one, aborts whatever was still reading the
+			// old one, and applies its answer only while it is still current.
+			mineSeq: 0,
+			mineAbort: null,
+			mineAppendAbort: null,
+			minePending: 0,
+			disposed: false,
 			counts: {},
 			blocks: [],
 			summary: { attention: 0, not_processed: 0, processed: 0 },
@@ -689,8 +700,21 @@ export default {
 		document.addEventListener('visibilitychange', this.onVisibilityChange)
 	},
 	beforeUnmount() {
+		this.disposed = true
 		this.stopPolling()
 		document.removeEventListener('visibilitychange', this.onVisibilityChange)
+		if (this.searchTimer) {
+			window.clearTimeout(this.searchTimer)
+			this.searchTimer = null
+		}
+		if (this.mineAbort) {
+			this.mineAbort.abort()
+			this.mineAbort = null
+		}
+		if (this.mineAppendAbort) {
+			this.mineAppendAbort.abort()
+			this.mineAppendAbort = null
+		}
 	},
 	methods: {
 		t(text, params) {
@@ -831,10 +855,45 @@ export default {
 			return this.t('{count} d ago', { count: Math.floor(hours / 24) })
 		},
 		async loadMine({ append = false, quiet = false } = {}) {
+			if (this.disposed) {
+				return
+			}
 			if (!quiet) {
+				this.minePending += 1
 				this.mineBusy = true
 				this.mineLoadError = ''
 			}
+			// A fresh load is a new generation: abort the old fresh read and
+			// any load-more that was still appending to the old list. An append
+			// stays in the current generation and only replaces an earlier
+			// append, so it can never cancel the base page it extends.
+			let token
+			let controller = null
+			if (append) {
+				if (this.mineAppendAbort) {
+					this.mineAppendAbort.abort()
+				}
+				token = this.mineSeq
+				if (typeof AbortController !== 'undefined') {
+					controller = new AbortController()
+					this.mineAppendAbort = controller
+				}
+			} else {
+				this.mineSeq += 1
+				token = this.mineSeq
+				if (this.mineAbort) {
+					this.mineAbort.abort()
+				}
+				if (this.mineAppendAbort) {
+					this.mineAppendAbort.abort()
+					this.mineAppendAbort = null
+				}
+				if (typeof AbortController !== 'undefined') {
+					controller = new AbortController()
+					this.mineAbort = controller
+				}
+			}
+			const signal = controller?.signal
 			try {
 				const query = pageQuery({
 					limit: 50,
@@ -850,7 +909,12 @@ export default {
 				if (this.activeForeign) {
 					params.push(`foreign_source=${encodeURIComponent(this.activeForeign)}`)
 				}
-				const { data } = await axios.get(`${BASE}/mine?${params.join('&')}`, { headers: { 'OCS-APIRequest': 'true' } })
+				const { data } = await axios.get(`${BASE}/mine?${params.join('&')}`, { headers: { 'OCS-APIRequest': 'true' }, signal })
+				// The answer belongs to the generation that asked for it; an
+				// aborted or superseded reply must not touch the current list.
+				if (this.disposed || token !== this.mineSeq) {
+					return
+				}
 				const answer = data?.ocs?.data ?? {}
 				const rows = answer.rows
 				// A malformed answer must not render as "nothing needs
@@ -900,6 +964,14 @@ export default {
 				this.mineLoaded = true
 				this.mineLoadError = ''
 			} catch (e) {
+				// Aborted, superseded, or already gone: no state may change.
+				const cancelled = signal?.aborted
+					|| e?.code === 'ERR_CANCELED'
+					|| e?.name === 'AbortError'
+					|| e?.name === 'CanceledError'
+				if (this.disposed || token !== this.mineSeq || cancelled) {
+					return
+				}
 				if (quiet) {
 					// A poll is not the user pressing Refresh: a blip keeps the
 					// last known rows and says nothing.
@@ -914,7 +986,17 @@ export default {
 				this.mineLoadError = e?.response?.status ?? e?.message ?? 'unknown error'
 			} finally {
 				if (!quiet) {
-					this.mineBusy = false
+					this.minePending = Math.max(0, this.minePending - 1)
+					if (this.minePending === 0) {
+						this.mineBusy = false
+					}
+				}
+				if (append) {
+					if (this.mineAppendAbort === controller) {
+						this.mineAppendAbort = null
+					}
+				} else if (this.mineAbort === controller) {
+					this.mineAbort = null
 				}
 			}
 		},
@@ -1144,6 +1226,9 @@ export default {
 			}, 600)
 		},
 		applyStatus(data) {
+			if (this.disposed) {
+				return
+			}
 			this.counts = data?.ocs?.data?.queue ?? {}
 			// The reasons behind the Skipped total, each with the sentence
 			// the app already writes for its code. Server-side so the
@@ -1188,24 +1273,39 @@ export default {
 		},
 		onVisibilityChange() {
 			// Coming back to the tab: the numbers may be minutes old, so read
-			// at once instead of waiting for the next tick.
-			if (document.visibilityState === 'visible') {
+			// at once instead of waiting for the next tick. A hidden tab polls
+			// nothing, and overlapping catch-ups coalesce on the poll guard.
+			if (document.visibilityState === 'visible' && !this.disposed) {
 				this.poll()
 			}
 		},
 		async poll() {
-			try {
-				const { data } = await axios.get(`${BASE}/status`, { headers: { 'OCS-APIRequest': 'true' } })
-				this.applyStatus(data)
-			} catch (e) {
-				// A poll is not the user pressing Refresh: a failed one keeps
-				// the last good numbers and says nothing.
+			if (this.disposed || this.pollInFlight) {
+				return
 			}
-			// The list moves when the numbers do: a heading that ticks down
-			// over a frozen list is the third way this section used to lie.
-			// Only while it is open — a collapsed section is not watching.
-			if (this.attentionOpen) {
-				await this.loadMine({ quiet: true })
+			if (document.visibilityState !== 'visible') {
+				return
+			}
+			this.pollInFlight = true
+			try {
+				try {
+					const { data } = await axios.get(`${BASE}/status`, { headers: { 'OCS-APIRequest': 'true' } })
+					if (this.disposed) {
+						return
+					}
+					this.applyStatus(data)
+				} catch (e) {
+					// A poll is not the user pressing Refresh: a failed one
+					// keeps the last good numbers and says nothing.
+				}
+				// The list moves when the numbers do: a heading that ticks down
+				// over a frozen list is the third way this section used to lie.
+				// Only while it is open — a collapsed section is not watching.
+				if (this.attentionOpen && !this.disposed && document.visibilityState === 'visible') {
+					await this.loadMine({ quiet: true })
+				}
+			} finally {
+				this.pollInFlight = false
 			}
 		},
 		async toggleProcessed() {
@@ -1253,11 +1353,17 @@ export default {
 		async loadMe() {
 			try {
 				const { data } = await axios.get(`${BASE}/me`, { headers: { 'OCS-APIRequest': 'true' } })
+				if (this.disposed) {
+					return
+				}
 				const me = data?.ocs?.data ?? {}
 				this.autoOcrEnabled = me.auto_ocr_enabled !== false
 				this.engine = me.engine ?? ''
 				this.engineConfigured = me.engine_configured !== false
 			} catch (e) {
+				if (this.disposed) {
+					return
+				}
 				// Not being able to read the state must not hide the queue: the
 				// panel still works, it just cannot say whether OCR is on.
 				this.engineConfigured = true
