@@ -16,7 +16,7 @@
 # (`NC_OCR_WORKER_SECRET`, or a file in `$CREDENTIALS_DIRECTORY` once the app
 # hands files over through the API instead of WebDAV).
 
-FROM docker.io/library/python:3.12-slim
+FROM docker.io/library/python:3.15-slim
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG INSTALL_GOOGLE=1
