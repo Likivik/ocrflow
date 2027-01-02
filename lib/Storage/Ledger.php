@@ -604,6 +604,9 @@ class Ledger
 			? trim($result['foreign_source'])
 			: null;
 
+		$settledSha256Explicit = isset($result['settled_sha256']) && is_string($result['settled_sha256']);
+		$settledUnderLockExplicit = isset($result['settled_under_lock']);
+
 		$this->writeLedger(
 			$job->getFileId(),
 			$job->getPath(),
@@ -622,14 +625,16 @@ class Ledger
 			// The hash of the file as the run leaves it. A write path passes the
 			// hash of the bytes it wrote; every other terminal leaves the source
 			// untouched, so the source hash IS the aftermath.
-			isset($result['settled_sha256']) && is_string($result['settled_sha256'])
+			$settledSha256Explicit
 				? $result['settled_sha256']
 				: $job->getSourceSha256(),
-			isset($result['settled_under_lock'])
+			$settledUnderLockExplicit
 				? (bool) $result['settled_under_lock']
 				: ($job->getRunEtag() !== null),
 			isset($result['settled_mtime']) ? (int) $result['settled_mtime'] : null,
 			foreignSource: $foreignSource,
+			settledSha256Explicit: $settledSha256Explicit,
+			settledUnderLockExplicit: $settledUnderLockExplicit,
 		);
 	}
 
@@ -723,9 +728,26 @@ class Ledger
 		?string $stampInputSha256 = null,
 		?string $stampProducedAt = null,
 		?string $foreignSource = null,
+		bool $settledSha256Explicit = true,
+		bool $settledUnderLockExplicit = true,
 	): void {
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('id', 'etag', 'reason', 'engine', 'engine_api', 'engine_runtime_name', 'engine_runtime_version', 'engine_model', 'stamp_version')->from(self::FILES)
+		$qb->select(
+			'id',
+			'etag',
+			'reason',
+			'engine',
+			'engine_api',
+			'engine_runtime_name',
+			'engine_runtime_version',
+			'engine_model',
+			'stamp_version',
+			'settled_sha256',
+			'settled_under_lock',
+			'mtime',
+			'stamp_input_sha256',
+			'stamp_produced_at',
+		)->from(self::FILES)
 			->where($qb->expr()->eq('file_id', $qb->createNamedParameter($fileId, IQueryBuilder::PARAM_INT)))
 			->setMaxResults(1);
 		$existing = $qb->executeQuery()->fetch();
@@ -749,7 +771,38 @@ class Ledger
 			$engineRuntimeName = is_string($existing['engine_runtime_name'] ?? null) && $existing['engine_runtime_name'] !== '' ? $existing['engine_runtime_name'] : $engineRuntimeName;
 			$engineRuntimeVersion = is_string($existing['engine_runtime_version'] ?? null) && $existing['engine_runtime_version'] !== '' ? $existing['engine_runtime_version'] : $engineRuntimeVersion;
 			$engineModel = is_string($existing['engine_model'] ?? null) && $existing['engine_model'] !== '' ? $existing['engine_model'] : $engineModel;
-			$stampVersion = is_string($existing['stamp_version'] ?? null) ? $existing['stamp_version'] : $stampVersion;
+			if ((!is_string($stampVersion) || $stampVersion === '')
+				&& is_string($existing['stamp_version'] ?? null) && $existing['stamp_version'] !== ''
+			) {
+				$stampVersion = $existing['stamp_version'];
+			}
+			// The settle's aftermath and stamp facts describe the produced
+			// bytes. A source-finalization finish carries fallback identity
+			// (the source hash / lock presence), not a newer written version,
+			// so keep the produced facts unless the caller supplied one.
+			if (is_string($existing['settled_sha256'] ?? null) && $existing['settled_sha256'] !== ''
+				&& (!$settledSha256Explicit || $settledSha256 === null || $settledSha256 === '')
+			) {
+				$settledSha256 = $existing['settled_sha256'];
+			}
+			if (isset($existing['settled_under_lock'])
+				&& (!$settledUnderLockExplicit || $settledUnderLock === null)
+			) {
+				$settledUnderLock = (bool) $existing['settled_under_lock'];
+			}
+			if (isset($existing['mtime']) && $mtime === null) {
+				$mtime = (int) $existing['mtime'];
+			}
+			if ((!is_string($stampInputSha256) || $stampInputSha256 === '')
+				&& is_string($existing['stamp_input_sha256'] ?? null) && $existing['stamp_input_sha256'] !== ''
+			) {
+				$stampInputSha256 = $existing['stamp_input_sha256'];
+			}
+			if ((!is_string($stampProducedAt) || $stampProducedAt === '')
+				&& is_string($existing['stamp_produced_at'] ?? null) && $existing['stamp_produced_at'] !== ''
+			) {
+				$stampProducedAt = $existing['stamp_produced_at'];
+			}
 		}
 
 		// A finish that carries no reason code must not erase the verdict the
