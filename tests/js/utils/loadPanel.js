@@ -80,6 +80,13 @@ export function makeVm(component, overrides = {}) {
 	for (const [name, fn] of Object.entries(component.methods ?? {})) {
 		state[name] = fn.bind(state)
 	}
+	// Lifecycle hooks are not part of `methods`, but the polling lifecycle
+	// specs need to drive `beforeUnmount` the way Vue does.
+	for (const name of ['beforeUnmount', 'unmounted']) {
+		if (typeof component[name] === 'function') {
+			state[name] = component[name].bind(state)
+		}
+	}
 	for (const [name, fn] of Object.entries(component.computed ?? {})) {
 		Object.defineProperty(state, name, {
 			get: fn.bind(state),
