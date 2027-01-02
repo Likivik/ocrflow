@@ -8,11 +8,13 @@ into an empty document.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from nc_ocr_flow.queue_client import (
+    ClaimStale,
     FileGone,
     QueueClient,
     QueueProtocolError,
@@ -113,6 +115,42 @@ def test_empty_body_is_refused_and_leaves_nothing_behind(tmp_path: Path) -> None
 
     with pytest.raises(QueueProtocolError):
         _client(FakeSession(FakeResponse(200, []))).fetch_file(3, dest)
+
+    assert not dest.exists()
+
+
+def test_a_409_on_fetch_is_claim_stale_and_writes_nothing(tmp_path: Path) -> None:
+    dest = tmp_path / "f.pdf"
+
+    with pytest.raises(ClaimStale):
+        _client(FakeSession(FakeResponse(409))).fetch_file(7, dest, claim="tok")
+
+    assert not dest.exists()
+
+
+def test_a_200_already_settled_envelope_is_not_written_as_file_bytes(tmp_path: Path) -> None:
+    body = {
+        "ocs": {
+            "meta": {"statuscode": 200, "message": "OK"},
+            "data": {"id": 7, "status": "done", "applied": False, "already_settled": True},
+        }
+    }
+    raw = json.dumps(body).encode()
+    dest = tmp_path / "job-7.pdf"
+
+    with pytest.raises(ClaimStale):
+        _client(FakeSession(FakeResponse(200, [raw]))).fetch_file(7, dest, claim="tok")
+
+    assert not dest.exists(), "the JSON envelope must never land in the destination"
+
+
+def test_a_200_ocs_envelope_is_refused_not_ocrd(tmp_path: Path) -> None:
+    body = {"ocs": {"meta": {"statuscode": 200}, "data": {"id": 7}}}
+    raw = json.dumps(body).encode()
+    dest = tmp_path / "job-7.pdf"
+
+    with pytest.raises(QueueProtocolError):
+        _client(FakeSession(FakeResponse(200, [raw]))).fetch_file(7, dest, claim="tok")
 
     assert not dest.exists()
 
