@@ -199,6 +199,33 @@ def test_the_heartbeat_thread_registers_once_and_beats() -> None:
     assert session_of(c).calls[2]["url"].endswith("/worker/heartbeat")
 
 
+def test_the_heartbeat_thread_retries_a_failed_initial_registration() -> None:
+    import time
+
+    from nc_ocr_flow.runner import start_heartbeat
+
+    c = client(
+        [
+            FakeResponse(500, envelope(None, statuscode=500, message="app restarting")),
+            FakeResponse(200, envelope({"id": 11})),
+            FakeResponse(200, envelope({"id": 11, "seen": True})),
+        ]
+    )
+    stop = start_heartbeat(c, seconds=0)
+    try:
+        deadline = time.monotonic() + 5
+        while len(session_of(c).calls) < 3 and time.monotonic() < deadline:
+            time.sleep(0.01)
+    finally:
+        stop.set()
+    calls = session_of(c).calls
+    assert len(calls) >= 3, "failed initial registration must be retried, then heartbeat"
+    assert calls[0]["url"].endswith("/worker/register")
+    assert calls[1]["url"].endswith("/worker/register")
+    assert calls[2]["url"].endswith("/worker/heartbeat")
+    assert calls[2]["headers"]["X-OcrFlow-Worker-Id"] == "11"
+
+
 def test_run_once_passes_the_token_into_process_and_result() -> None:
     c = client(
         [

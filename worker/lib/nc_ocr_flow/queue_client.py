@@ -185,6 +185,17 @@ class BudgetWait:
     """
 
 
+def _ocs_envelope(raw: bytes) -> dict[str, Any] | None:
+    """Return the parsed OCS envelope for ``raw``, or ``None`` for real bytes."""
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if isinstance(body, dict) and isinstance(body.get("ocs"), dict):
+        return body
+    return None
+
+
 class QueueClient:
     def __init__(
         self,
@@ -570,11 +581,49 @@ class QueueClient:
 
         dest.parent.mkdir(parents=True, exist_ok=True)
         written = 0
-        with open(dest, "wb") as handle:
-            for chunk in response.iter_content(chunk_size=256 * 1024):
-                if chunk:
+        json_probe = bytearray()
+        probing_json = True
+        try:
+            with open(dest, "wb") as handle:
+                for chunk in response.iter_content(chunk_size=256 * 1024):
+                    if not chunk:
+                        continue
+                    if probing_json:
+                        if not json_probe:
+                            probing_json = chunk.lstrip().startswith(b"{")
+                        if probing_json:
+                            json_probe.extend(chunk)
+                            if len(json_probe) > 1024 * 1024:
+                                # Not a small OCS envelope; treat it as bytes.
+                                probing_json = False
+                                handle.write(json_probe)
+                                written += len(json_probe)
+                                json_probe.clear()
+                            continue
                     handle.write(chunk)
                     written += len(chunk)
+                if probing_json and json_probe:
+                    envelope = _ocs_envelope(bytes(json_probe))
+                    if envelope is not None:
+                        data = envelope["ocs"].get("data")
+                        data = data if isinstance(data, dict) else {}
+                        if data.get("already_settled"):
+                            raise ClaimStale(
+                                f"job {job_id}: the app answered 200 already_settled "
+                                "on the file endpoint",
+                                status_code=409,
+                                app_reason_code="error_worker_job_reference_stale",
+                            )
+                        raise QueueProtocolError(
+                            f"job {job_id}: the app returned an OCS JSON envelope "
+                            "instead of file bytes",
+                            status_code=200,
+                        )
+                    handle.write(json_probe)
+                    written += len(json_probe)
+        except (ClaimStale, QueueProtocolError):
+            dest.unlink(missing_ok=True)
+            raise
         if written == 0:
             # An empty body would be OCR'd as an empty document and reported as
             # success — worse than an error, because the file would be skipped

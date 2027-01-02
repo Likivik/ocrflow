@@ -206,6 +206,68 @@ class QueueClaimTokenTest extends TestCase
 		$this->assertFalse($response->getData()['applied'] ?? true, 'and that this call wrote nothing');
 	}
 
+	public function testFileForAnAlreadySettledJobIsRefusedWith409(): void
+	{
+		// A settled row must never answer the byte endpoint with the report
+		// idempotency envelope: the worker would write that JSON into the
+		// destination as if it were the source PDF and try to OCR it.
+		$this->jobStore->method('getById')->willReturn($this->claimedJob('tok-abc', JobStore::STATUS_DONE));
+		$this->headers[Application::CLAIM_HEADER] = 'tok-abc';
+
+		$files = $this->createMock(FileExchange::class);
+		$files->expects($this->never())->method('open');
+
+		$response = $this->controller(null, $files)->file(7);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+		$this->assertStaleRefusal($response);
+		$this->assertArrayNotHasKey('already_settled', $response->getData());
+	}
+
+	public function testPutFileForAnAlreadySettledJobIsRefusedWith409(): void
+	{
+		$this->jobStore->method('getById')->willReturn($this->claimedJob('tok-abc', JobStore::STATUS_DONE));
+		$this->headers[Application::CLAIM_HEADER] = 'tok-abc';
+
+		$files = $this->createMock(FileExchange::class);
+		$files->expects($this->never())->method('replace');
+
+		$response = $this->controller(null, $files)->putFile(7);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+		$this->assertStaleRefusal($response);
+		$this->assertArrayNotHasKey('already_settled', $response->getData());
+	}
+
+	public function testResultFileForAnAlreadySettledJobIsRefusedWith409(): void
+	{
+		$this->jobStore->method('getById')->willReturn($this->claimedJob('tok-abc', JobStore::STATUS_SKIPPED));
+		$this->headers[Application::CLAIM_HEADER] = 'tok-abc';
+
+		$files = $this->createMock(FileExchange::class);
+		$files->expects($this->never())->method('createBeside');
+
+		$response = $this->controller(null, $files)->resultFile(7);
+
+		$this->assertSame(Http::STATUS_CONFLICT, $response->getStatus());
+		$this->assertStaleRefusal($response);
+		$this->assertArrayNotHasKey('already_settled', $response->getData());
+	}
+
+	public function testFailureRetryOfAnAlreadySettledReportAnswersSuccess(): void
+	{
+		$this->jobStore->method('getById')->willReturn($this->claimedJob('tok-abc', JobStore::STATUS_ERROR));
+		$this->headers[Application::CLAIM_HEADER] = 'tok-abc';
+
+		$this->settlement->expects($this->never())->method('finish');
+
+		$response = $this->controller()->failure(7);
+
+		$this->assertSame(Http::STATUS_OK, $response->getStatus());
+		$this->assertTrue($response->getData()['already_settled'] ?? false);
+		$this->assertFalse($response->getData()['applied'] ?? true);
+	}
+
 	public function testFailureWithAWrongTokenIsRefusedAndNothingIsWritten(): void
 	{
 		$this->jobStore->method('getById')->willReturn($this->claimedJob('tok-abc'));

@@ -88,7 +88,7 @@ class QueueController extends OCSController
 		}
 
 		$job = $this->jobStore->getById($id);
-		if (($refused = $this->claimGuard($id, $job)) !== null) {
+		if (($refused = $this->claimGuard($id, $job, false)) !== null) {
 			return $refused;
 		}
 
@@ -475,8 +475,13 @@ class QueueController extends OCSController
 	 * both are new. Until now a stale result was discarded *silently* (200,
 	 * `applied: false`, nothing logged) and `/file` checked only the shared
 	 * secret, so any secret holder could read any job's bytes by id.
+	 *
+	 * Only outcome reports (`result`, `failure`) get the idempotent 200 for
+	 * an already-settled row: resending a lost report is the worker's only
+	 * recovery. Byte download and write paths must instead see the 409
+	 * stale-claim refusal, so they never mistake a JSON envelope for a PDF.
 	 */
-	private function claimGuard(int $id, ?Job $job): ?DataResponse
+	private function claimGuard(int $id, ?Job $job, bool $settledIsSuccess = false): ?DataResponse
 	{
 		$token = (string) $this->request->getHeader(Application::CLAIM_HEADER);
 		if ($job === null) {
@@ -486,7 +491,10 @@ class QueueController extends OCSController
 		// the answer was lost in a 502 or a restart. Re-sending the same report
 		// must succeed — a retry is the worker's only defence against a lost
 		// answer, and the work is already recorded whichever worker reported it.
-		if (in_array($job->getStatus(), [JobStore::STATUS_DONE, JobStore::STATUS_SKIPPED, JobStore::STATUS_ERROR], true)) {
+		if (
+			$settledIsSuccess
+			&& in_array($job->getStatus(), [JobStore::STATUS_DONE, JobStore::STATUS_SKIPPED, JobStore::STATUS_ERROR], true)
+		) {
 			return new DataResponse([
 				'id' => $id,
 				'status' => $job->getStatus(),
@@ -755,7 +763,7 @@ class QueueController extends OCSController
 		}
 		// The claim token gates everything below: a worker without the
 		// token gets the 409 and writes nothing anywhere.
-		if (($refused = $this->claimGuard($id, $job)) !== null) {
+		if (($refused = $this->claimGuard($id, $job, true)) !== null) {
 			return $refused;
 		}
 		$claimToken = (string) $this->request->getHeader(Application::CLAIM_HEADER);
@@ -1116,7 +1124,7 @@ class QueueController extends OCSController
 		}
 
 		$job = $this->jobStore->getById($id);
-		if (($refused = $this->claimGuard($id, $job)) !== null) {
+		if (($refused = $this->claimGuard($id, $job, true)) !== null) {
 			return $refused;
 		}
 
