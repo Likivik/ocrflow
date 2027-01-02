@@ -19,10 +19,10 @@ next release; there are no maintenance branches.
 ## Scope worth knowing
 
 - This app **sends document images to a third-party OCR service** (Google Cloud
-  Vision by default, or a configured alternative). That data flow is the app's
-  core function and is documented in the README; report it as a vulnerability
-  only if it happens without the admin opting in, or to a destination other than
-  the configured one.
+  Vision or MiniMax, only when the admin explicitly selects an engine; there is
+  no default). That data flow is the app's core function and is documented in
+  the README; report it as a vulnerability only if it happens without the admin
+  opting in, or to a destination other than the configured one.
 - Credentials (Nextcloud app password, webhook/API secrets, cloud keys) are read
   from the environment or the container secret store. A code path that logs,
   returns, or persists a secret is in scope.
