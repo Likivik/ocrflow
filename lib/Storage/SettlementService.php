@@ -115,7 +115,7 @@ class SettlementService
 			$this->spend->settleForRun($job->getId(), $job->getAttempts(), max(0, $booked));
 			return;
 		}
-		$this->spend->settleForRun($job->getId(), $job->getAttempts(), max(0, $pages));
+		$this->spend->settleForRun($job->getId(), $job->getAttempts(), $pages === null ? null : max(0, $pages));
 	}
 
 	private function finishNow(int $id, array $result, string $claimToken, ?int $expectedClaimRevision = null): bool
