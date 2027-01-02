@@ -174,7 +174,8 @@ class QueueRecoveryTest extends TestCase
 		$joined = implode(' | ', $this->predicates);
 		$this->assertStringContainsString('lt:j.claim_expires_at', $joined, 'an expired lease is the primary rule');
 		$this->assertStringContainsString('isnull:j.claim_expires_at', $joined, 'a pre-lease claim never promised a renewal');
-		$this->assertStringContainsString('isnull:w.id', $joined, 'a vanished holder is still a reason');
+		$this->assertStringNotContainsString('isnull:j.claimed_by_worker_id', $joined, 'a fresh lease does not care about a missing worker id');
+		$this->assertStringNotContainsString('isnull:w.id', $joined, 'a fresh lease does not care about a pruned registry row');
 		$this->assertStringNotContainsString('lt:w.last_seen_at', $joined, 'a live heartbeat must not keep an unreported claim alive');
 		// The cutoff is bound as an integer epoch (now - 90): the lease is
 		// arithmetic, and a string-bound DateTime once crashed this tick.
