@@ -4,6 +4,11 @@
   "private": true,
   "description": "The OCR Flow settings panel: Vue 3, bundled to js/ so the app ships without node",
   "type": "module",
+  "overrides": {
+    "webdav": {
+      "minimatch": "11.0.33"
+    }
+  },
   "scripts": {
     "build": "webpack --node-env production",
     "dev": "webpack --node-env development --watch",
@@ -19,12 +24,12 @@
     "vue": "^3.5.0"
   },
   "devDependencies": {
-    "@nextcloud/webpack-vue-config": "^6.3.2",
+    "@nextcloud/webpack-vue-config": "^7.1.0",
     "css-loader": "^7.1.5",
     "sass": "^1.108.2",
-    "sass-loader": "^16.0.8",
+    "sass-loader": "^17.0.0",
     "terser-webpack-plugin": "^5.6.1",
-    "vitest": "^3.2.4",
+    "vitest": "^4.1.12",
     "webpack": "^5.112.2",
     "webpack-cli": "^6.0.1"
   }
