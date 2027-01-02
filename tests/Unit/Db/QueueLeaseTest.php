@@ -34,21 +34,22 @@ class QueueLeaseTest extends TestCase
 	/** @var list<string> every column an update assigns */
 	private array $sets = [];
 
-	private function jobs(int $updated = 1, array $row = []): JobStore
+	private function jobs(int $updated = 1, array $row = [], bool $hasRow = true): JobStore
 	{
 		$result = $this->createMock(IResult::class);
-		$result->method('fetchAll')->willReturn([$row + [
+		$result->method('fetchAll')->willReturn($hasRow ? [$row + [
 			'id' => 938,
 			'attempts' => 2,
 			'claim_token' => 'stale-token',
 			'claim_revision' => 4,
-		]]);
+		]] : []);
 
 		$composite = $this->createMock(ICompositeExpression::class);
 
 		$expr = $this->createMock(IExpressionBuilder::class);
 		$expr->method('eq')->willReturn('eq');
 		$expr->method('in')->willReturn('in');
+		$expr->method('gte')->willReturn('gte');
 		$expr->method('lt')->willReturnCallback(function ($column, $ignored) {
 			$this->predicates[] = 'lt:' . (string) $column;
 			return 'lt';
@@ -92,7 +93,52 @@ class QueueLeaseTest extends TestCase
 		$this->assertContains('isNull:j.claim_expires_at', $this->predicates, 'a pre-lease claim is expired by definition');
 		$this->assertContains('lt:j.claim_expires_at', $this->predicates, 'an expired lease is the primary rule');
 		$this->assertContains('lt:j.claimed_at', $this->predicates, 'the hard cap catches a worker that renews forever');
-		$this->assertContains('isNull:w.id', $this->predicates, 'a vanished holder is still a reason to recover');
+		$this->assertNotContains('isNull:w.id', $this->predicates, 'a fresh lease is authoritative even when the registry row was pruned');
+	}
+
+	public function testAFreshLeaseWithNullWorkerIdIsNotRequeued(): void
+	{
+		$requeued = $this->jobs()->requeueStale(JobStore::CLAIM_LEASE_SECONDS);
+
+		$this->assertSame(1, $requeued);
+		$this->assertNotContains(
+			'isNull:j.claimed_by_worker_id',
+			$this->predicates,
+			'a fresh lease is authoritative even when the claim has no worker id'
+		);
+	}
+
+	public function testAFreshLeaseWithPrunedRegistryIsNotRequeued(): void
+	{
+		$requeued = $this->jobs()->requeueStale(JobStore::CLAIM_LEASE_SECONDS);
+
+		$this->assertSame(1, $requeued);
+		$this->assertNotContains(
+			'isNull:w.id',
+			$this->predicates,
+			'a fresh lease is authoritative even when the worker registry row was pruned'
+		);
+	}
+
+	public function testAnExpiredLeaseStillRequeuesWithoutRegistry(): void
+	{
+		$requeued = $this->jobs()->requeueStale(JobStore::CLAIM_LEASE_SECONDS);
+
+		$this->assertSame(1, $requeued);
+		$this->assertContains('isNull:j.claim_expires_at', $this->predicates, 'a NULL legacy lease is expired');
+		$this->assertContains('lt:j.claim_expires_at', $this->predicates, 'an expired lease recovers regardless of registry');
+	}
+
+	public function testDoomedClaimsDoesNotTreatAMissingRegistryRowAsStale(): void
+	{
+		$this->predicates = [];
+		$this->jobs(hasRow: false)->doomedClaims(JobStore::CLAIM_LEASE_SECONDS);
+
+		$this->assertContains('isNull:j.claim_expires_at', $this->predicates);
+		$this->assertContains('lt:j.claim_expires_at', $this->predicates);
+		$this->assertContains('lt:j.claimed_at', $this->predicates);
+		$this->assertNotContains('isNull:j.claimed_by_worker_id', $this->predicates);
+		$this->assertNotContains('isNull:w.id', $this->predicates);
 	}
 
 	public function testTheHardCapIsTwoHours(): void
