@@ -55,8 +55,7 @@ export async function loadPanel() {
 		compilerOptions: { mode: 'module', prefixIdentifiers: true },
 	})
 	let renderCode = template.code.replace(/\bfrom\s+(['"])vue\1/g, `from '${vue}'`)
-	renderCode = 'export { render }\n'
-		+ renderCode.replace(/\breturn\s+function\s+render\b/, 'const render = function render')
+	renderCode = renderCode.replace(/\breturn\s+function\s+render\b/, 'export const render = function render')
 	const dir = mkdtempSync(join(tmpdir(), 'ocrflow-panel-'))
 	writeFileSync(join(dir, 'Panel.script.mjs'), code)
 	writeFileSync(join(dir, 'Panel.render.mjs'), renderCode)
