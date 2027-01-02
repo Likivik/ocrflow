@@ -21,6 +21,7 @@ FROM docker.io/library/python:3.12-slim
 ARG DEBIAN_FRONTEND=noninteractive
 ARG INSTALL_GOOGLE=1
 ARG UV_VERSION=0.13.7
+ARG OCRMYPDF_VERSION=17.16.1
 
 # tesseract-ocr-osd is not optional: it is the orientation fallback when the
 # ONNX orientation model is unavailable. poppler-utils provides pdftoppm,
@@ -84,7 +85,7 @@ RUN set -eux; \
     pip install --no-cache-dir --require-hashes -r /tmp/worker-requirements.txt; \
     rm -f /tmp/worker-requirements.txt; \
     pip install --no-cache-dir --no-deps /app/worker; \
-    pip install --no-cache-dir ocrmypdf; \
+    pip install --no-cache-dir "ocrmypdf==${OCRMYPDF_VERSION}"; \
     python -c 'import nc_ocr_flow.health, nc_ocr_flow.runner; print("worker import ok")'; \
     ocrmypdf --version
 
