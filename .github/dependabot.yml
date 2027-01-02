@@ -47,6 +47,14 @@ updates:
       - dependencies
     open-pull-requests-limit: 5
 
-  # The `docker` ecosystem is deliberately absent until the Dockerfile lands:
-  # Dependabot fails a run for every configured ecosystem it cannot find, and a
-  # permanently red job is a permanently ignored job. Re-add it with the image.
+  # Container base image: docker/Dockerfile lives in /docker, so that is the
+  # manifest directory. Keeping the base image current is the same supply-chain
+  # job as the action pins, just one layer down.
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "ci"
+    labels:
+      - dependencies
