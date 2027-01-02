@@ -453,8 +453,9 @@ def start_heartbeat(client: QueueClient, seconds: int | float = 60) -> threading
     Registration happens inline (the caller needs to know it happened
     before claiming); a failed registration is a warning, not a crash: an
     app older than the registry answers 404 and the worker keeps working
-    the way it did before, its claims simply recover on the timer-less
-    "unknown holder" rule.
+    the way it did before. The heartbeat thread retries registration on
+    every tick until it succeeds, then beats (and re-registers if the row
+    is pruned).
 
     ``seconds`` comes from ``NC_OCR_HEARTBEAT_SECONDS`` (default 60); the
     app prunes rows ~3x that, so one lost beat kills nothing.
@@ -462,19 +463,25 @@ def start_heartbeat(client: QueueClient, seconds: int | float = 60) -> threading
     from . import __version__
 
     stop = threading.Event()
+    registered = False
     try:
         client.register(__version__)
+        registered = True
     except Exception as exc:
-        log.warning("worker registration failed (%s); claims will carry no holder", exc)
-        return stop
+        log.warning("worker registration failed (%s); will retry", exc)
 
     def _beat() -> None:
+        nonlocal registered
         while not stop.wait(seconds if seconds > 0 else 1):
             try:
-                if not client.heartbeat():
+                if not registered:
+                    client.register(__version__)
+                    registered = True
+                elif not client.heartbeat():
                     # Pruned while we ran (a long sleep, a suspended
                     # container): re-register and get a fresh row.
                     client.register(__version__)
+                    registered = True
             except Exception as exc:
                 log.warning("heartbeat failed: %s", exc)
 

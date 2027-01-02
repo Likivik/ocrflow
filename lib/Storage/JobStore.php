@@ -372,9 +372,11 @@ class JobStore
 	}
 
 	/**
-	 * Claimed runs at the attempts ceiling whose holder is gone. They are not
-	 * requeued — there is no try left — and the caller must settle them as
-	 * `error_worker_died`: a silent drop would be a block nobody can see.
+	 * Claimed runs at the attempts ceiling whose lease is expired (or held
+	 * past the hard cap). They are not requeued — there is no try left — and
+	 * the caller must settle them as `error_worker_died`: a silent drop would
+	 * be a block nobody can see. A fresh lease is authoritative even when the
+	 * registry row is missing or pruned.
 	 *
 	 * @return list<\OCA\OcrFlow\Db\Job>
 	 * @throws Exception
@@ -387,14 +389,11 @@ class JobStore
 		$select = $this->db->getQueryBuilder();
 		$select->select('j.*')
 			->from(self::JOBS, 'j')
-			->leftJoin('j', 'ocrflow_workers', 'w', $select->expr()->eq('w.id', 'j.claimed_by_worker_id'))
 			->where($select->expr()->eq('j.status', $select->createNamedParameter(self::STATUS_CLAIMED)))
 			->andWhere($select->expr()->gte('j.attempts', $select->createNamedParameter(self::ATTEMPTS_CEILING, IQueryBuilder::PARAM_INT)))
 			->andWhere($select->expr()->orX(
 				$select->expr()->isNull('j.claim_expires_at'),
 				$select->expr()->lt('j.claim_expires_at', $select->createNamedParameter($leaseCutoff, IQueryBuilder::PARAM_INT)),
-				$select->expr()->isNull('j.claimed_by_worker_id'),
-				$select->expr()->isNull('w.id'),
 				$select->expr()->lt('j.claimed_at', $select->createNamedParameter($hardCutoff, IQueryBuilder::PARAM_INT)),
 			));
 		$doomed = [];
@@ -406,14 +405,15 @@ class JobStore
 	}
 
 	/**
-	 * Put a claimed job back in the queue — evidence-based recovery.
+	 * Put a claimed job back in the queue — lease-based recovery.
 	 *
 	 * The OLD rule was a blind timer (`claimed_at` older than N seconds),
 	 * which requeued a live worker's 30-minute PDF from under it. The rule
-	 * now is the holder's heartbeat: a claim goes back only when its worker
-	 * row is missing (a pre-registry claim, or the row was pruned) or its
-	 * `last_seen_at` fell behind the staleness budget. A worker that keeps
-	 * heartbeating never loses the claim, however long the job runs.
+	 * now is the claim lease: a claim goes back only when its
+	 * `claim_expires_at` is NULL (a legacy claim that never promised a
+	 * renewal) or has expired, or when `claimed_at` passes the hard cap. A
+	 * fresh lease is authoritative even if `claimed_by_worker_id` is NULL or
+	 * the worker registry row was pruned.
 	 *
 	 * @param int $heartbeatStaleSeconds how stale a worker's heartbeat may be
 	 * @throws Exception
@@ -429,7 +429,6 @@ class JobStore
 		$select = $this->db->getQueryBuilder();
 		$select->select('j.id', 'j.attempts', 'j.claim_token', 'j.claim_revision')
 			->from(self::JOBS, 'j')
-			->leftJoin('j', 'ocrflow_workers', 'w', $select->expr()->eq('w.id', 'j.claimed_by_worker_id'))
 			->where($select->expr()->eq('j.status', $select->createNamedParameter(self::STATUS_CLAIMED)))
 			// Runs at the attempts ceiling are not requeued: there is no try
 			// left. The caller settles them — a requeue loop with no ceiling
@@ -441,9 +440,6 @@ class JobStore
 				// recovers the claims written before this column existed.
 				$select->expr()->isNull('j.claim_expires_at'),
 				$select->expr()->lt('j.claim_expires_at', $select->createNamedParameter($leaseCutoff, IQueryBuilder::PARAM_INT)),
-				// The holder vanished: its registry row is gone.
-				$select->expr()->isNull('j.claimed_by_worker_id'),
-				$select->expr()->isNull('w.id'),
 				// A worker that renews forever on a hung job.
 				$select->expr()->lt('j.claimed_at', $select->createNamedParameter($hardCutoff, IQueryBuilder::PARAM_INT)),
 			));

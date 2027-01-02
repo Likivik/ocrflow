@@ -138,20 +138,17 @@ worker/      the Python worker and its test suite
 
 ## Status
 
-**Pre-release. Nothing here runs in production yet.**
+**Released as 0.1.87 and deployed in production on `poweredge`.**
 
-- The PHP side (queue, controllers, listener, background jobs, migration) has no
-  PHPUnit suite and has never been installed on a live Nextcloud.
-- The worker still contains the previous prototype's webhook HTTP server: the
-  queue client that claims jobs over OCS is **not written yet**, so the two
-  halves do not talk to each other. Porting the panel from the worker's own
-  `static/panel.html` into PHP settings is likewise still open.
+- The PHP app owns the queue and per-file state; the worker claims jobs over the
+  OCS worker-plane transport (`/ocs/v2.php/apps/ocrflow/api/v1/queue/*`) and
+  reports results and failures back to it.
+- At the last verified local run, 658 PHP tests and 45 frontend tests passed.
 - OCR logic, orientation, PDF classification and the extractor are ported from
   `Likivik/spectacle` (`pkgs/nc-ocr-flow`) with their test suite.
 
-Production on `poweredge` still runs the old architecture: the `nc-ocr-flow`
-systemd service plus the v0.8.0 PHP app from the `spectacle` flake. This
-repository replaces both, and cutover has not happened.
+Production on `poweredge` runs this app (0.1.87) with its worker, replacing the
+old `nc-ocr-flow` systemd service and v0.8.0 PHP app from the `spectacle` flake.
 
 ## Licence
 

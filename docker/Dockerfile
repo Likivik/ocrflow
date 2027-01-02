@@ -16,10 +16,12 @@
 # (`NC_OCR_WORKER_SECRET`, or a file in `$CREDENTIALS_DIRECTORY` once the app
 # hands files over through the API instead of WebDAV).
 
-FROM docker.io/library/python:3.14-slim
+FROM docker.io/library/python:3.12-slim
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG INSTALL_GOOGLE=1
+ARG UV_VERSION=0.13.7
+ARG OCRMYPDF_VERSION=17.16.1
 
 # tesseract-ocr-osd is not optional: it is the orientation fallback when the
 # ONNX orientation model is unavailable. poppler-utils provides pdftoppm,
@@ -67,9 +69,23 @@ COPY worker /app/worker
 # `ocrmypdf` is NOT a worker dependency: the tesseract engine shells out to it,
 # so it has to be installed here. Without it the local engine dies with
 # "ocrmypdf: not found" only at OCR time — measured on the first image build.
+#
+# The worker's Python dependencies come from the tracked worker/uv.lock, not
+# from pyproject ranges: uv exports the locked, hash-pinned requirements for the
+# active profile and pip installs exactly those bytes. The project itself is
+# still built from /app/worker, with --no-deps so it cannot pull a different
+# version over the lock.
 RUN set -eux; \
-    pip install --no-cache-dir /app/worker ocrmypdf; \
-    if [ "$INSTALL_GOOGLE" = "1" ]; then pip install --no-cache-dir '/app/worker[google]'; fi; \
+    pip install --no-cache-dir "uv==${UV_VERSION}"; \
+    cd /app/worker; \
+    export_args="--frozen --no-dev --no-emit-project"; \
+    if [ "$INSTALL_GOOGLE" = "1" ]; then export_args="$export_args --extra google"; fi; \
+    uv export $export_args -o /tmp/worker-requirements.txt; \
+    pip uninstall -y uv; \
+    pip install --no-cache-dir --require-hashes -r /tmp/worker-requirements.txt; \
+    rm -f /tmp/worker-requirements.txt; \
+    pip install --no-cache-dir --no-deps /app/worker; \
+    pip install --no-cache-dir "ocrmypdf==${OCRMYPDF_VERSION}"; \
     python -c 'import nc_ocr_flow.health, nc_ocr_flow.runner; print("worker import ok")'; \
     ocrmypdf --version
 
